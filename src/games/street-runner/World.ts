@@ -130,7 +130,7 @@ export class World {
   private armR: THREE.Object3D;
   private shadow: THREE.Mesh;
   private model: VrmRunner | null = null;
-  private duckAmount = 0;
+  private slideAmount = 0;
   private shake = 0;
   private dummy = new THREE.Object3D();
 
@@ -311,8 +311,8 @@ export class World {
     this.bodyGroup.scale.y += (targetScale - this.bodyGroup.scale.y) * Math.min(dt * 20, 1);
     this.bodyGroup.rotation.x = runner.ducking ? -0.35 : 0;
     if (this.model) {
-      this.duckAmount += ((runner.ducking ? 1 : 0) - this.duckAmount) * Math.min(dt * 14, 1);
-      this.model.update(dt, runnerPose({ runPhase: runner.runPhase, airborne, duck: this.duckAmount }));
+      this.slideAmount += ((runner.ducking ? 1 : 0) - this.slideAmount) * Math.min(dt * 14, 1);
+      this.model.update(dt, runnerPose({ runPhase: runner.runPhase, airborne, slide: this.slideAmount }));
     }
     g.visible = runner.ghost > 0 ? Math.floor(time * 12) % 2 === 0 : true;
 

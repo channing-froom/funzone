@@ -62,7 +62,10 @@ export class VrmRunner {
     // Normalised bones: identity is a T-pose facing +Z, left arm along +X.
     // A limb hanging down swings forward with a negative X rotation.
     const hips = this.bone("hips");
-    if (hips) hips.position.y = this.hipsRestY - pose.hipsDrop * this.legLength;
+    if (hips) {
+      hips.position.y = this.hipsRestY - pose.hipsDrop * this.legLength;
+      hips.rotation.set(-pose.pitchBack, 0, 0);
+    }
     this.bone("spine")?.rotation.set(pose.lean * 0.6, 0, 0);
     this.bone("chest")?.rotation.set(pose.lean * 0.4, 0, 0);
     this.bone("neck")?.rotation.set(-pose.lean * 0.5, 0, 0);

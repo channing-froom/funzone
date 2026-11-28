@@ -8,7 +8,7 @@ import { Runner } from "./Runner";
 import { World } from "./World";
 
 interface ObstacleItem { kind: Kind; lane: number; d: number; obj: THREE.Object3D; hit: boolean }
-interface CoinItem { lane: number; d: number; y: number; obj: THREE.Mesh; taken: boolean }
+interface CoinItem { lane: number; d: number; y: number; obj: THREE.Object3D; taken: boolean }
 
 export interface RunStats {
   distance: number;

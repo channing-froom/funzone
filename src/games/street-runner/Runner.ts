@@ -14,6 +14,19 @@ export class Runner {
   private jumpBuffer = 0;
   ghost = 0;
   runPhase = 0;
+  /** Seconds into a knock-down (0 = on your feet). */
+  fall = 0;
+
+  get falling(): boolean {
+    return this.fall > 0;
+  }
+
+  /** Ran into something: drop everything and go down. */
+  knockDown(): void {
+    this.fall = 1e-3;
+    this.ducking = this.duckHeld = false;
+    this.jumpBuffer = 0;
+  }
 
   get grounded(): boolean {
     return this.y <= 0 && this.vy <= 0;
@@ -28,10 +41,12 @@ export class Runner {
   }
 
   jump(): void {
+    if (this.falling) return;
     this.jumpBuffer = CFG.jumpBufferMs / 1000;
   }
 
   duck(on: boolean): void {
+    if (this.falling) on = false;
     this.duckHeld = on;
     if (on) {
       this.ducking = true;
@@ -46,8 +61,10 @@ export class Runner {
     const w = 8 / CFG.laneSlideS / 2;
     const target = laneX(this.lane);
     const a = w * w * (target - this.x) - 2 * w * this.vx;
-    this.vx += a * dt;
-    this.x += this.vx * dt;
+    if (!this.falling) {
+      this.vx += a * dt;
+      this.x += this.vx * dt;
+    }
 
     // jump
     if (this.jumpBuffer > 0) {
@@ -70,7 +87,15 @@ export class Runner {
       if (!this.duckHeld && this.duckTimer <= 0) this.ducking = false;
     }
 
-    if (this.ghost > 0) this.ghost -= dt;
+    if (this.falling) {
+      this.fall += dt;
+      if (this.fall >= CFG.fallS) {
+        this.fall = 0;
+        this.ghost = CFG.ghostS;
+      }
+    } else if (this.ghost > 0) {
+      this.ghost -= dt;
+    }
     this.runPhase += dt * speed * 1.4;
   }
 
@@ -79,5 +104,6 @@ export class Runner {
     this.x = this.vx = this.y = this.vy = 0;
     this.ducking = this.duckHeld = false;
     this.ghost = 0;
+    this.fall = 0;
   }
 }

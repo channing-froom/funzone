@@ -29,11 +29,22 @@ export class Detectors {
   private handsSince: number | null = null;
   private handsFired = false;
   private lostSince: number | null = null;
+  /** Step mode: where the hips last came to rest, and when the last step fired. */
+  private anchorX: number | null = null;
+  private lastStep = -Infinity;
+  private prevHipX: number | null = null;
   private trackingOk = true;
   private feetOk = true;
   debug: DetectorDebug = { rise: 0, vy: 0, drop: 0, dx: 0, lane: 0, ducking: false, handsUp: 0 };
 
   constructor(public calib: Calib, public th: Thresholds = TH) {}
+
+  /** Back to the centre lane (new run); the next step is measured from where the player stands. */
+  resetLane(): void {
+    this.lane = 0;
+    this.anchorX = null;
+    this.lastStep = -Infinity;
+  }
 
   update(body: Body | null, t: number): MotionEvent[] {
     const out: MotionEvent[] = [];
@@ -47,6 +58,7 @@ export class Detectors {
         out.push({ type: "tracking", ok: false, reason: "lost", t });
       }
       this.prevHipY = null;
+      this.prevHipX = null;
       return out;
     }
     this.lostSince = null;
@@ -61,6 +73,7 @@ export class Detectors {
 
     // --- jump -------------------------------------------------------------
     const rise = (c.hipY - body.hipY) / c.torso;
+    const dt = this.prevHipY !== null && t > this.prevT ? (t - this.prevT) / 1000 : 0;
     let vy = 0;
     if (this.prevHipY !== null && t > this.prevT) {
       vy = ((this.prevHipY - body.hipY) / c.torso) / ((t - this.prevT) / 1000);
@@ -92,10 +105,30 @@ export class Detectors {
       out.push({ type: "duckEnd", t });
     }
 
-    // --- lane (absolute position) ------------------------------------------
+    // --- lane ---------------------------------------------------------------
     const dx = (body.hipX - c.centreX) / c.shoulderW;
     let lane = this.lane;
-    if (lane === 0) {
+    if (th.laneMode === "step") {
+      // A sidestep moves one lane and latches. After a step, wait until the player has
+      // settled, then measure the next step from where they now stand.
+      const vx = this.prevHipX !== null && dt > 0 ? Math.abs(body.hipX - this.prevHipX) / c.shoulderW / dt : 0;
+      this.anchorX ??= body.hipX;
+      const settling = t - this.lastStep < th.laneSettleMs && vx > 0.6;
+      if (t - this.lastStep < 150 || settling) {
+        this.anchorX = body.hipX;
+      } else {
+        const move = (body.hipX - this.anchorX) / c.shoulderW;
+        if (Math.abs(move) > th.laneStep) {
+          const dir = move > 0 ? 1 : -1;
+          lane = Math.max(-1, Math.min(1, lane + dir)) as Lane;
+          this.lastStep = t;
+          this.anchorX = body.hipX;
+        } else if (vx < 0.15) {
+          // standing still: slowly follow small drifts so they never add up to a step
+          this.anchorX += (body.hipX - this.anchorX) * 0.02;
+        }
+      }
+    } else if (lane === 0) {
       if (dx < -th.laneEnter) lane = -1;
       else if (dx > th.laneEnter) lane = 1;
     } else if (lane === -1) {
@@ -105,6 +138,7 @@ export class Detectors {
       if (dx < -th.laneEnter) lane = -1;
       else if (dx < th.laneExit) lane = 0;
     }
+    this.prevHipX = body.hipX;
     if (lane !== this.lane) {
       this.lane = lane;
       out.push({ type: "lane", lane, t });
@@ -129,7 +163,7 @@ export class Detectors {
     }
 
     // --- slow baseline drift while standing normally -----------------------
-    if (lane === 0 && !this.ducking && Math.abs(rise) < 0.06 && Math.abs(drop) < 0.06) {
+    if ((th.laneMode === "step" || lane === 0) && !this.ducking && Math.abs(rise) < 0.06 && Math.abs(drop) < 0.06) {
       const a = th.driftAlpha;
       c.hipY += (body.hipY - c.hipY) * a;
       c.shY += (body.shY - c.shY) * a;

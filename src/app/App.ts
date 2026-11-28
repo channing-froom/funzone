@@ -105,7 +105,7 @@ export class App {
     $<HTMLButtonElement>("btnPauseRecal").hidden = !this.useCamera;
     $("readyMsg").textContent = this.useCamera
       ? "Raise both hands above your head and hold to start."
-      : "Keys: ← → hold to change lane, ↑ or Space to jump, ↓ to duck, Enter to start/pause. Phone: swipe, and tap with two fingers to start/pause.";
+      : "Keys: ← → to change lane, ↑ or Space to jump, ↓ to duck, Enter to start/pause. Phone: swipe, and tap with two fingers to start/pause.";
   }
 
   private toast(msg: string, ms = 1800): void {
@@ -156,6 +156,7 @@ export class App {
     this.game.start(seed);
     this.game.running = false;
     this.keys.resetLane();
+    this.engine.detectors?.resetLane();
     this.countEnd = performance.now() + 3000;
     this.show("countdown");
     void this.requestWakeLock();
@@ -307,7 +308,7 @@ export class App {
     if (this.useCamera) {
       drawSkeleton(this.preview, this.engine.points, this.engine.aspect, {
         calib: this.engine.detectors?.calib,
-        laneEnter: TH.laneEnter,
+        laneEnter: TH.laneMode === "position" ? TH.laneEnter : undefined,
         bg: "rgba(15,23,32,0.75)",
       });
       const dot = $("trackDot");

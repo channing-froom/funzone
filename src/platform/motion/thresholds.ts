@@ -8,7 +8,14 @@ export const TH = {
   duckExit: 0.15,
   duckHoldMs: 100,
   duckAfterJumpMs: 400,
-  laneEnter: 0.9, // hip offset from centre, × shoulder width
+  /**
+   * "step": a sidestep moves you one lane and you stay there until you step again
+   * (works in small rooms). "position": your lane follows where you stand.
+   */
+  laneMode: "step" as "step" | "position",
+  laneStep: 0.8, // step mode: hip travel from the last resting spot, × shoulder width
+  laneSettleMs: 450, // step mode: wait this long (or until still) before the next step counts
+  laneEnter: 0.9, // position mode: hip offset from centre, × shoulder width
   laneExit: 0.7,
   handsUpMs: 1000,
   lostMs: 300,

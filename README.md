@@ -22,7 +22,7 @@ without a camera:
 
 | Action | Keyboard | Phone (touch mode) |
 |---|---|---|
-| Change lane | hold ← / → (release = centre) | swipe left / right |
+| Change lane | tap ← / → (one lane per tap, it stays) | swipe left / right |
 | Jump | ↑, W or Space | swipe up |
 | Duck | hold ↓ or S | swipe down |
 | Start / pause | Enter or P | two-finger tap |
@@ -55,9 +55,11 @@ phone test script.
    standing hip and shoulder height, torso length and centre position. If your feet don't fit
    in the picture, tick "Small room".
 2. **Ready**: raise both hands above your head and hold for one second to start.
-3. **Play**: step left / right of your calibrated spot to change lane, hop to jump, squat or
-   bend to duck. Both hands up again pauses.
-4. Three hits and the run ends. Score = metres + 10 × coins.
+3. **Play**: take a sidestep left or right to move one lane; you stay in that lane until you
+   step again. Hop to jump, squat or bend to duck. Both hands up again pauses.
+4. Running into something knocks you down and your speed drops back to the start, then
+   builds up again with time and coins. Coins above head height need a jump. Three hits
+   and the run ends. Score = metres + 10 × coins.
 
 All thresholds are in body units (multiples of your torso length / shoulder width), so they work
 for any height and distance. Tune them in `src/platform/motion/thresholds.ts`.

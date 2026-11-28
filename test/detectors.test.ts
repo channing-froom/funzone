@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Body } from "../src/platform/motion/body";
 import { Calibrator } from "../src/platform/motion/Calibration";
 import { Detectors } from "../src/platform/motion/detectors";
+import { TH } from "../src/platform/motion/thresholds";
 import type { MotionEvent } from "../src/platform/motion/events";
 
 const base: Body = {
@@ -10,11 +11,19 @@ const base: Body = {
 };
 const at = (t: number, over: Partial<Body> = {}): Body => ({ ...base, ...over, t });
 
-function calibrated(): Detectors {
+function calibrated(th = TH): Detectors {
   const c = new Calibrator();
   for (let t = 0; t <= 2600; t += 33) c.update(at(t), t);
   expect(c.result).not.toBeNull();
-  return new Detectors({ ...c.result! });
+  return new Detectors({ ...c.result! }, th);
+}
+
+/** Frames that glide the hips from x0 to x1 over ms, then hold still for holdMs. */
+function glide(t0: number, x0: number, x1: number, ms: number, holdMs = 600): Body[] {
+  const out: Body[] = [];
+  for (let t = 0; t <= ms; t += 33) out.push(at(t0 + t, { hipX: x0 + (x1 - x0) * (t / ms) }));
+  for (let t = ms + 33; t <= ms + holdMs; t += 33) out.push(at(t0 + t, { hipX: x1 }));
+  return out;
 }
 
 function play(d: Detectors, frames: Body[]): MotionEvent[] {
@@ -66,8 +75,8 @@ describe("Detectors", () => {
     expect(types).not.toContain("jump");
   });
 
-  it("maps sidesteps to lanes with hysteresis", () => {
-    const d = calibrated();
+  it("position mode maps where you stand to lanes, with hysteresis", () => {
+    const d = calibrated({ ...TH, laneMode: "position" });
     const w = base.shoulderW;
     const ev = play(d, [
       at(3000, { hipX: base.hipX - 1.0 * w }),
@@ -76,6 +85,23 @@ describe("Detectors", () => {
       at(3100, { hipX: base.hipX + 1.0 * w }),
     ]).filter((e) => e.type === "lane");
     expect(ev.map((e) => (e as { lane: number }).lane)).toEqual([-1, 0, 1]);
+  });
+
+  it("step mode latches: one sidestep moves one lane and it stays", () => {
+    const d = calibrated();
+    const w = base.shoulderW;
+    const x0 = base.hipX;
+    const lanes = (frames: Body[]) =>
+      play(d, frames).filter((e) => e.type === "lane").map((e) => (e as { lane: number }).lane);
+    // step left and stay there: one event, lane -1
+    expect(lanes(glide(3000, x0, x0 - 1.2 * w, 250))).toEqual([-1]);
+    // standing still in the new spot keeps the lane
+    expect(lanes(glide(4000, x0 - 1.2 * w, x0 - 1.2 * w, 33, 1500))).toEqual([]);
+    // step back right: centre lane; another step right: right lane
+    expect(lanes(glide(6000, x0 - 1.2 * w, x0, 250))).toEqual([0]);
+    expect(lanes(glide(7000, x0, x0 + 1.2 * w, 250))).toEqual([1]);
+    // a further step right is clamped at the edge
+    expect(lanes(glide(8000, x0 + 1.2 * w, x0 + 2.4 * w, 250))).toEqual([]);
   });
 
   it("fires hands-up once after a one-second hold", () => {

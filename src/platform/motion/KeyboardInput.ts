@@ -2,13 +2,12 @@ import type { Lane, MotionBus } from "./events";
 
 /**
  * Dev / no-camera fallback that emits the same motion events as the camera.
- * Keyboard: ←/A and →/D hold for a side lane (release = centre, like standing back
- * in the middle), ↑/W/Space jump, ↓/S hold to duck, Enter/P = "both hands up".
+ * Keyboard: ←/A and →/D move one lane and stay there, ↑/W/Space jump, ↓/S hold to duck,
+ * Enter/P = "both hands up".
  * Touch: swipe left/right to step a lane, up to jump, down to duck, two-finger tap = hands up.
  */
 export class KeyboardInput {
-  private held = new Set<string>();
-  private touchLane: Lane = 0;
+  private lane: Lane = 0;
   private duckTimer = 0;
   private start: { x: number; y: number } | null = null;
   enabled = true;
@@ -23,17 +22,19 @@ export class KeyboardInput {
 
   private now = () => performance.now();
 
-  private laneFromKeys(): Lane {
-    const l = this.held.has("left"), r = this.held.has("right");
-    return l && !r ? -1 : r && !l ? 1 : 0;
+  private step(dir: -1 | 1, t: number): void {
+    const next = Math.max(-1, Math.min(1, this.lane + dir)) as Lane;
+    if (next === this.lane) return;
+    this.lane = next;
+    this.bus.emit({ type: "lane", lane: next, t });
   }
 
   private onDown = (e: KeyboardEvent) => {
     if (!this.enabled || e.repeat) return;
     const k = e.key.toLowerCase();
     const t = this.now();
-    if (k === "arrowleft" || k === "a") { this.held.add("left"); this.bus.emit({ type: "lane", lane: this.laneFromKeys(), t }); }
-    else if (k === "arrowright" || k === "d") { this.held.add("right"); this.bus.emit({ type: "lane", lane: this.laneFromKeys(), t }); }
+    if (k === "arrowleft" || k === "a") this.step(-1, t);
+    else if (k === "arrowright" || k === "d") this.step(1, t);
     else if (k === "arrowup" || k === "w" || k === " ") this.bus.emit({ type: "jump", t });
     else if (k === "arrowdown" || k === "s") this.bus.emit({ type: "duckStart", t });
     else if (k === "enter" || k === "p") this.bus.emit({ type: "handsUpHold", t });
@@ -45,9 +46,7 @@ export class KeyboardInput {
     if (!this.enabled) return;
     const k = e.key.toLowerCase();
     const t = this.now();
-    if (k === "arrowleft" || k === "a") { this.held.delete("left"); this.bus.emit({ type: "lane", lane: this.laneFromKeys(), t }); }
-    else if (k === "arrowright" || k === "d") { this.held.delete("right"); this.bus.emit({ type: "lane", lane: this.laneFromKeys(), t }); }
-    else if (k === "arrowdown" || k === "s") this.bus.emit({ type: "duckEnd", t });
+    if (k === "arrowdown" || k === "s") this.bus.emit({ type: "duckEnd", t });
   };
 
   private onTouchStart = (e: TouchEvent) => {
@@ -69,8 +68,7 @@ export class KeyboardInput {
     const t = this.now();
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) return;
     if (Math.abs(dx) > Math.abs(dy)) {
-      this.touchLane = Math.max(-1, Math.min(1, this.touchLane + (dx > 0 ? 1 : -1))) as Lane;
-      this.bus.emit({ type: "lane", lane: this.touchLane, t });
+      this.step(dx > 0 ? 1 : -1, t);
     } else if (dy < 0) {
       this.bus.emit({ type: "jump", t });
     } else {
@@ -81,6 +79,6 @@ export class KeyboardInput {
   };
 
   resetLane(): void {
-    this.touchLane = 0;
+    this.lane = 0;
   }
 }

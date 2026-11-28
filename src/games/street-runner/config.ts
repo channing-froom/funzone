@@ -39,7 +39,7 @@ export const POOLS: readonly (readonly (readonly [Kind, number])[])[] = [
   [["hurdle", 25], ["puddle", 20], ["branch", 15], ["skip", 10]],
 ];
 
-export const LANE_X = 2; // metres between lane centres
+export const LANE_X = 2.6; // metres between lane centres
 export const laneX = (l: Lane | number) => l * LANE_X;
 
 export const CFG = {
@@ -55,7 +55,13 @@ export const CFG = {
   runnerHalfW: 0.35,
   obstacleHalfW: 0.8,
   forgive: 0.1,
-  ghostS: 1.0,
+  ghostS: 1.0, // blinking, no-collision time after getting back up
+  fallS: 1.4, // knocked down → lying → back on your feet
+  coinPace: 0.35, // each coin adds this many seconds to the speed ramp
+  /** Coin heights: ground coins anyone running collects; jump coins need you in the air. */
+  coinGroundY: 0.6,
+  coinJumpY: 2.35,
+  coinDuckY: 0.45,
   lives: 3,
   coinValue: 10,
   maxStreak: 3,

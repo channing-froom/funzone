@@ -1,9 +1,10 @@
 import type * as THREE from "three";
 import type { MotionEvent } from "../../platform/motion/events";
-import { lanesOverlapped, hits } from "./collision";
+import { collects, lanesOverlapped, hits } from "./collision";
 import { CFG, KINDS, type Kind } from "./config";
 import { difficultyAt, type Difficulty } from "./difficulty";
 import { StreetGenerator, actionOf } from "./generator";
+import { createRng } from "../../platform/rng";
 import { Runner } from "./Runner";
 import { World } from "./World";
 
@@ -28,11 +29,17 @@ export class StreetRunnerGame {
   private obstacles: ObstacleItem[] = [];
   private coins: CoinItem[] = [];
   private nextD = 0;
+  /** Wall-clock run time (animations). */
   time = 0;
+  /**
+   * Seconds into the speed ramp. Grows with time and with every coin, and drops back to
+   * zero when you run into something, so the run starts slow again after each fall.
+   */
+  pace = 0;
+  private curSpeed = 0;
   dist = 0;
   coinCount = 0;
   lives = CFG.lives;
-  private slowmo = 0;
   seed = 0;
   running = false;
   onHit?: () => void;
@@ -46,12 +53,15 @@ export class StreetRunnerGame {
     this.clear();
     this.seed = seed;
     this.gen = new StreetGenerator(seed);
+    const rng = createRng(seed ^ 0x5eed);
+    this.coinRng = () => rng.next();
     this.runner.reset();
     this.time = 0;
+    this.pace = 0;
+    this.curSpeed = difficultyAt(0).speed;
     this.dist = 0;
     this.coinCount = 0;
     this.lives = CFG.lives;
-    this.slowmo = 0;
     this.nextD = 25; // a short clear run-up
     this.fill();
     this.running = true;
@@ -74,15 +84,15 @@ export class StreetRunnerGame {
   }
 
   get difficulty(): Difficulty {
-    return difficultyAt(this.time);
+    return difficultyAt(this.pace);
   }
 
   get speed(): number {
-    return this.difficulty.speed * (this.slowmo > 0 ? 0.6 : 1);
+    return this.curSpeed;
   }
 
   get isOver(): boolean {
-    return this.lives <= 0;
+    return this.lives <= 0 && !this.runner.falling;
   }
 
   stats(): RunStats {
@@ -105,69 +115,94 @@ export class StreetRunnerGame {
 
   /** Generate rows until the street reaches lookAheadS seconds ahead. */
   private fill(): void {
-    const speed = this.difficulty.speed;
+    const speed = Math.max(this.difficulty.speed, 1);
     while (this.nextD < this.dist + speed * CFG.lookAheadS + 20) {
-      const eta = this.time + (this.nextD - this.dist) / speed;
+      const eta = this.pace + (this.nextD - this.dist) / speed;
       const row = this.gen.next(eta);
       const prevD = this.nextD;
       const d = prevD + row.gap;
       this.nextD = d;
-      const lane = row.route;
+      const route = row.route;
       if (row.rest) {
-        // coin arc through the breather
-        for (let k = 1; k <= 5; k++) this.addCoin(lane, prevD + (row.gap * k) / 6, 0.8 + Math.sin((k / 6) * Math.PI) * 1.2);
-      } else {
-        row.slots.forEach((kind, l) => {
-          if (!kind) return;
-          const obj = this.world.takeObstacle(kind);
-          this.obstacles.push({ kind, lane: l, d, obj, hit: false });
-        });
-        // R8 · coins hint a valid line: in the new route lane once the gap is under way
-        for (const k of [0.45, 0.65, 0.85]) this.addCoin(lane, prevD + row.gap * k, 0.9);
-        const act = actionOf(row.slots[lane]);
-        if (act === "jump") this.addCoin(lane, d, 1.7);
-        else if (act === "duck") this.addCoin(lane, d, 0.5);
-        else this.addCoin(lane, d, 0.9);
+        // a short, spaced-out trail through the breather
+        for (const k of [0.3, 0.55, 0.8]) this.addCoin(route, prevD + row.gap * k, CFG.coinGroundY);
+        continue;
       }
+      row.slots.forEach((kind, l) => {
+        if (!kind) return;
+        const obj = this.world.takeObstacle(kind);
+        this.obstacles.push({ kind, lane: l, d, obj, hit: false });
+      });
+      // R8 · coins hint at the route, and are placed so the right move is what earns them
+      this.coinsForRow(row.slots, route, prevD, d);
     }
   }
+
+  /** Coins for one row: arcs over jumps, a coin under ducks, the odd ground coin. */
+  private coinsForRow(slots: (Kind | null)[], route: number, prevD: number, d: number): void {
+    const rng = this.coinRng;
+    slots.forEach((kind, l) => {
+      const act = actionOf(kind);
+      if (act === "jump" && (l === route || rng() < 0.4)) {
+        // above head height: only a jump collects these
+        this.addCoin(l, d - 1.8, CFG.coinJumpY - 0.3);
+        this.addCoin(l, d, CFG.coinJumpY);
+        this.addCoin(l, d + 1.8, CFG.coinJumpY - 0.3);
+      } else if (act === "duck" && l === route) {
+        this.addCoin(l, d, CFG.coinDuckY);
+      }
+    });
+    if (!slots[route] && rng() < 0.5) this.addCoin(route, d, CFG.coinGroundY);
+    if (d - prevD > 9 && rng() < 0.6) this.addCoin(route, (prevD + d) / 2, CFG.coinGroundY);
+  }
+
+  /** Coin decoration randomness; seeded from the run so the same seed gives the same street. */
+  private coinRng = (): number => 0;
 
   update(dt: number): void {
     if (!this.running) return;
     this.time += dt;
-    if (this.slowmo > 0) this.slowmo -= dt;
-    const speed = this.speed;
+    const r = this.runner;
+    if (!r.falling) this.pace += dt;
+    // ease toward the target speed: a sharp stop when you go down, a quick pick-up after
+    const target = r.falling ? 0 : this.difficulty.speed;
+    const rate = r.falling ? 9 : 2.5;
+    this.curSpeed += (target - this.curSpeed) * Math.min(dt * rate, 1);
+    const speed = this.curSpeed;
     this.dist += speed * dt;
-    this.runner.update(dt, speed);
+    r.update(dt, speed);
     this.fill();
 
-    const r = this.runner;
     const box = { x: r.x, bottom: r.y, top: r.y + r.height };
     const lanes = lanesOverlapped(r.x);
 
-    for (const o of this.obstacles) {
-      const z = this.dist - o.d;
-      if (o.hit || r.ghost > 0 || !lanes.includes(o.lane)) continue;
-      if (hits(o.kind, z, box)) {
-        o.hit = true;
-        this.lives--;
-        r.ghost = CFG.ghostS;
-        this.slowmo = 0.5;
-        this.world.bump();
-        this.onHit?.();
-        if (this.lives <= 0) this.running = false;
-        break;
+    if (!r.falling && r.ghost <= 0) {
+      for (const o of this.obstacles) {
+        if (o.hit || !lanes.includes(o.lane)) continue;
+        if (hits(o.kind, this.dist - o.d, box)) {
+          o.hit = true;
+          this.lives--;
+          r.knockDown();
+          this.curSpeed = -5; // bounce back off it before going down
+          this.pace = 0; // back to the starting speed
+          this.world.bump();
+          this.onHit?.();
+          break;
+        }
       }
     }
+    if (this.lives <= 0 && !r.falling) this.running = false;
 
-    for (const c of this.coins) {
-      if (c.taken) continue;
-      const z = this.dist - c.d;
-      if (Math.abs(z) < 0.6 && lanes.includes(c.lane) && c.y > box.bottom - 0.3 && c.y < box.top + 0.3) {
-        c.taken = true;
-        c.obj.visible = false;
-        this.coinCount++;
-        this.onCoin?.();
+    if (!r.falling) {
+      for (const c of this.coins) {
+        if (c.taken || !lanes.includes(c.lane)) continue;
+        if (collects(c.y, c.d, this.dist, box)) {
+          c.taken = true;
+          c.obj.visible = false;
+          this.coinCount++;
+          this.pace += CFG.coinPace;
+          this.onCoin?.();
+        }
       }
     }
 

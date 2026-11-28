@@ -6,11 +6,18 @@ import { VrmRunner } from "./art/VrmRunner";
 import { runnerPose } from "./art/runnerPose";
 import { RUNNERS, buildRunner, poseRunner } from "./art/runnerModel";
 import { STREET, TREES, make, makeBuilding } from "./art/props";
+import { bendTree, bendUniforms, curveAt } from "./art/curve";
 
 /** The model is authored about 1.95 m tall; this brings it to the runner's hit height. */
 const RUNNER_SCALE = 0.92;
 /** Lane-change speed (m/s) at which the dodge turn is fully side-on. */
+const CAM_Y = 3.4;
+const CAM_Z = 6.4;
 const DODGE_FULL_SPEED = Math.abs(laneX(1) - laneX(0)) * 5;
+
+/** Road width: three lanes plus a margin; scenery moves out by however much wider than the original 6.4 m. */
+const ROAD_W = laneX(3) + 0.8;
+const WIDEN = (ROAD_W - 6.4) / 2;
 
 type RunnerId = keyof typeof RUNNERS;
 const RUNNER_KEY = "funzone-runner";
@@ -34,10 +41,22 @@ function pickRunner(): RunnerId {
 
 const flat = (color: THREE.ColorRepresentation) => new THREE.MeshLambertMaterial({ color });
 
-function box(w: number, h: number, d: number, m: THREE.Material, x = 0, y = h / 2, z = 0) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-  mesh.position.set(x, y, z);
-  return mesh;
+/** Build-time helper: bend an object's materials and hand it back. */
+const bent = <T extends THREE.Object3D>(o: T): T => {
+  bendTree(o);
+  return o;
+};
+
+/** How far back (radians) the runner goes over when knocked down. */
+const FALL_TILT = 1.4;
+
+/** Knock-down angle over time: thrown back fast, lie still, then push back up. */
+function fallAngle(t: number): number {
+  const down = 0.3, lie = 0.85, up = CFG.fallS;
+  const ease = (k: number) => 1 - Math.pow(1 - Math.min(Math.max(k, 0), 1), 3);
+  if (t < down) return FALL_TILT * ease(t / down);
+  if (t < lie) return FALL_TILT + Math.sin((t - down) * 20) * 0.04 * (1 - (t - down) / (lie - down));
+  return FALL_TILT * (1 - ease((t - lie) / (up - lie)));
 }
 
 /** Obstacle models. Colour always encodes the action (yellow jump, teal duck, red dodge). */
@@ -66,6 +85,7 @@ export class World {
   private model: VrmRunner | null = null;
   private slideAmount = 0;
   private shake = 0;
+  private camX = 0;
   private dummy = new THREE.Object3D();
 
   constructor(private renderer: THREE.WebGLRenderer) {
@@ -79,18 +99,24 @@ export class World {
 
     // ground
     const ground = (w: number, color: string, x: number) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 160), flat(color));
+      // many segments along z so the road can bend smoothly
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 160, 1, 80), flat(color));
       m.rotation.x = -Math.PI / 2;
       m.position.set(x, 0, -70);
       s.add(m);
     };
-    ground(6.4, STREET.road, 0);
-    ground(3, STREET.pavement, -4.7);
-    ground(3, STREET.verge, 4.7);
-    ground(30, STREET.plaza, -21);
-    ground(30, STREET.park, 21);
+    ground(ROAD_W, STREET.road, 0);
+    ground(3, STREET.pavement, -(ROAD_W / 2 + 1.5));
+    ground(3, STREET.verge, ROAD_W / 2 + 1.5);
+    ground(40, STREET.plaza, -(ROAD_W / 2 + 3 + 20));
+    ground(40, STREET.park, ROAD_W / 2 + 3 + 20);
     const kerb = flat(STREET.kerb);
-    s.add(box(0.2, 0.14, 160, kerb, -3.2, 0.07, -70), box(0.2, 0.14, 160, kerb, 3.2, 0.07, -70));
+    const kerbGeo = new THREE.BoxGeometry(0.2, 0.14, 160, 1, 1, 80);
+    for (const x of [-ROAD_W / 2, ROAD_W / 2]) {
+      const k = new THREE.Mesh(kerbGeo, kerb);
+      k.position.set(x, 0.07, -70);
+      s.add(k);
+    }
 
     // lane dashes
     const dashCount = 2 * 30;
@@ -109,19 +135,19 @@ export class World {
     for (let d = 0, i = 0; d < span; i++) {
       const w = Math.min(5 + rng.next() * 4, span - d);
       const h = 5 + rng.next() * 8;
-      scenery(makeBuilding(4, h, w - 0.3, rng.int(6)), -8.4, d + w / 2);
+      scenery(makeBuilding(4, h, w - 0.3, rng.int(6)), -8.4 - WIDEN, d + w / 2);
       d += w;
     }
     for (let d = 6; d < span; d += 22) {
-      scenery(make("lamp"), -3.75, d);
-      scenery(make(rng.next() < 0.5 ? "planter" : "topiary"), -5.7, d + 8 + rng.next() * 6, Math.PI / 2);
+      scenery(make("lamp"), -3.75 - WIDEN, d);
+      scenery(make(rng.next() < 0.5 ? "planter" : "topiary"), -5.7 - WIDEN, d + 8 + rng.next() * 6, Math.PI / 2);
     }
     for (let d = 0; d < span - 3; d += 5.5 + rng.next() * 3) {
-      scenery(make(TREES[rng.int(TREES.length)]), 6.6 + rng.next() * 1.6, d, rng.next() * 6.28);
-      if (rng.next() < 0.6) scenery(make(TREES[rng.int(TREES.length)]), 10.5 + rng.next() * 4, d + 2 + rng.next() * 2, rng.next() * 6.28);
+      scenery(make(TREES[rng.int(TREES.length)]), 6.6 + WIDEN + rng.next() * 1.6, d, rng.next() * 6.28);
+      if (rng.next() < 0.6) scenery(make(TREES[rng.int(TREES.length)]), 10.5 + WIDEN + rng.next() * 4, d + 2 + rng.next() * 2, rng.next() * 6.28);
     }
     for (let d = 1; d < span - 2; d += 2.2 + rng.next() * 2.4) {
-      scenery(make((["bush", "grass", "flowers", "grass", "bush"] as const)[rng.int(5)]), 3.9 + rng.next() * 1.6, d, rng.next() * 6.28);
+      scenery(make((["bush", "grass", "flowers", "grass", "bush"] as const)[rng.int(5)]), 3.9 + WIDEN + rng.next() * 1.6, d, rng.next() * 6.28);
     }
     this.buildingSpan = span;
 
@@ -135,8 +161,9 @@ export class World {
     this.shadow.position.y = 0.02;
     s.add(this.runnerGroup, this.shadow);
 
-    this.camera.position.set(0, 3.2, 6);
+    this.camera.position.set(0, CAM_Y, CAM_Z);
     this.camera.lookAt(0, 1, -10);
+    bendTree(s);
 
     // A modelled character replaces the built-in runner when its file is present.
     VrmRunner.tryLoad(`${import.meta.env.BASE_URL}characters/runner.vrm`)
@@ -144,6 +171,7 @@ export class World {
         if (!model) return;
         this.model = model;
         this.rig.root.visible = false;
+        bendTree(model.object);
         this.runnerGroup.add(model.object);
       })
       .catch((err) => console.warn("[runner] could not load characters/runner.vrm, using the built-in runner", err));
@@ -160,7 +188,7 @@ export class World {
   takeObstacle(kind: Kind): THREE.Object3D {
     const pool = this.pools.get(kind) ?? [];
     this.pools.set(kind, pool);
-    const obj = pool.pop() ?? buildObstacle(kind);
+    const obj = pool.pop() ?? bent(buildObstacle(kind));
     obj.visible = true;
     this.scene.add(obj);
     return obj;
@@ -172,7 +200,7 @@ export class World {
   }
 
   takeCoin(): THREE.Object3D {
-    const c = this.coinPool.pop() ?? make("coin");
+    const c = this.coinPool.pop() ?? bent(make("coin"));
     c.visible = true;
     this.scene.add(c);
     return c;
@@ -197,7 +225,7 @@ export class World {
     const spacing = 4;
     const off = dist % spacing;
     let i = 0;
-    for (const x of [-1, 1]) {
+    for (const x of [laneX(-0.5), laneX(0.5)]) {
       for (let k = 0; k < 30; k++) {
         this.dummy.position.set(x, 0.01, -(k * spacing - off) + 4);
         this.dummy.updateMatrix();
@@ -216,9 +244,17 @@ export class World {
       b.mesh.position.z = z;
     }
 
+    // gentle curves ahead
+    const curve = curveAt(dist);
+    bendUniforms.uBend.value = curve.bend;
+    bendUniforms.uHill.value = curve.hill;
+
     // runner pose
     const g = this.runnerGroup;
     g.position.set(runner.x, runner.y, 0);
+    // knock-down: thrown back onto the ground, a moment lying there, then back up
+    const fall = runner.falling ? fallAngle(runner.fall) : 0;
+    g.rotation.x = fall;
     this.shadow.position.x = runner.x;
     this.shadow.scale.setScalar(1 / (1 + runner.y * 0.6));
     const airborne = runner.y > 0.01;
@@ -233,7 +269,8 @@ export class World {
     if (this.rig.root.visible) {
       poseRunner(this.rig, {
         runPhase: runner.runPhase,
-        air: this.airAmount,
+        // arms and legs fly up as you go over
+        air: Math.max(this.airAmount, fall > 0 ? Math.min(fall / FALL_TILT, 1) * 0.8 : 0),
         lift: THREE.MathUtils.clamp(runner.vy / CFG.jumpVel, -1, 1),
         slide: this.slideAmount,
         // the model faces away from the camera, so its left hand is on the world's right
@@ -246,14 +283,13 @@ export class World {
     }
     g.visible = runner.ghost > 0 ? Math.floor(time * 12) % 2 === 0 : true;
 
-    // camera: follow 30% of lane offset, small shake on hits
+    // camera: follows the runner into each lane, with a small shake on hits
     this.shake = Math.max(0, this.shake - dt);
     const sx = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
     const sy = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
-    this.camera.position.x += (runner.x * 0.3 - this.camera.position.x) * Math.min(dt * 6, 1);
-    this.camera.position.x += sx;
-    this.camera.position.y = 3.2 + sy;
-    this.camera.lookAt(this.camera.position.x * 0.5, 1, -10);
+    this.camX += (runner.x - this.camX) * Math.min(dt * 7, 1);
+    this.camera.position.set(this.camX + sx, CAM_Y + sy, CAM_Z);
+    this.camera.lookAt(this.camX, 1, -10);
   }
 
   render(): void {

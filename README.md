@@ -1,0 +1,109 @@
+# Funzone
+
+A collection of camera-driven motion mini-games for phones and tablets. Prop the device up,
+step back, and the front camera reads your body: jump, duck and sidestep to play. All body
+tracking runs on the device; camera frames are never stored or sent anywhere.
+
+**Game 01 · Street Runner** (working title): an endless three-lane street. Yellow obstacles are
+low (jump), teal ones are high (duck), red ones fill the lane (step into another lane). Each lane
+has its own obstacle mix, and every run is a new procedurally generated street.
+
+Stack: Vite + TypeScript + Three.js + MediaPipe Pose Landmarker (`@mediapipe/tasks-vision`).
+
+## Run it
+
+```bash
+npm install        # also copies the MediaPipe wasm and downloads the pose model into public/
+npm run dev        # Vite on port 5173, listening on all interfaces
+```
+
+Open http://localhost:5173 on the computer. Use **Play with keys / swipes** to try the game
+without a camera:
+
+| Action | Keyboard | Phone (touch mode) |
+|---|---|---|
+| Change lane | hold ← / → (release = centre) | swipe left / right |
+| Jump | ↑, W or Space | swipe up |
+| Duck | hold ↓ or S | swipe down |
+| Start / pause | Enter or P | two-finger tap |
+| Debug panel | `` ` `` (backtick) | three-finger tap |
+
+## Test on your phone with VS Code port forwarding
+
+The camera only works on **HTTPS** (or `localhost`), so the phone needs the forwarded HTTPS URL.
+
+1. Run `npm run dev` in the VS Code terminal.
+2. Open the **Ports** panel (View → Open View → Ports). Port 5173 is usually forwarded
+   automatically; if not, click **Forward a Port** and enter `5173`.
+3. Right-click the port → **Port Visibility → Public** (otherwise the phone must sign in to
+   GitHub to open it).
+4. Copy the forwarded address (`https://xxxx-5173.<region>.devtunnels.ms`) and open it on the
+   phone. Add `?debug` to the end to see FPS, inference time and live detector values.
+5. Tap **Play with camera**, allow the camera, turn the phone sideways, stand it up at about
+   waist height and step back 2 to 3 m.
+
+`vite.config.ts` already sets `server.host: true` and `allowedHosts: true`, so Vite accepts the
+tunnel host name. If hot reload doesn't reconnect through the tunnel, just refresh the page.
+
+Other ways to get HTTPS on a phone (Cloudflare tunnel, local certificate, static hosting) are in
+[docs/plan/05-mobile-testing.md](docs/plan/05-mobile-testing.md), together with a 12-step
+phone test script.
+
+## How a camera session works
+
+1. **Calibrate**: stand in the middle with arms by your sides for 2.5 s. The game records your
+   standing hip and shoulder height, torso length and centre position. If your feet don't fit
+   in the picture, tick "Small room".
+2. **Ready**: raise both hands above your head and hold for one second to start.
+3. **Play**: step left / right of your calibrated spot to change lane, hop to jump, squat or
+   bend to duck. Both hands up again pauses.
+4. Three hits and the run ends. Score = metres + 10 × coins.
+
+All thresholds are in body units (multiples of your torso length / shoulder width), so they work
+for any height and distance. Tune them in `src/platform/motion/thresholds.ts`.
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Dev server (LAN + tunnel friendly) |
+| `npm test` | Vitest: generator fairness over 1,000 seeds, detector and calibration tests |
+| `npm run typecheck` | TypeScript, no emit |
+| `npm run build` | Typecheck + production build to `dist/` |
+| `npm run preview` | Serve the production build on port 4173 |
+| `npm run setup:assets` | Re-copy wasm / re-download the pose model |
+
+## Project layout
+
+```
+src/
+  main.ts                      entry
+  app/                         screens, state machine, HUD, sound, best score
+  platform/                    shared by every game in the collection
+    camera.ts                  front camera (getUserMedia)
+    pose/                      PoseProvider interface + MediaPipe implementation
+    motion/                    One Euro smoothing, calibration, detectors, keyboard/touch fallback
+    debug/                     debug panel and skeleton drawing
+    rng.ts                     seeded RNG (mulberry32) + daily seed
+  games/street-runner/         Game 01
+    config.ts                  obstacle kinds, lane pools, tuning values
+    difficulty.ts              speed / reaction / density curve
+    generator.ts               procedural rows with fairness rules R1–R6, R8
+    Runner.ts  collision.ts    movement and hit checks
+    World.ts                   Three.js scene (grey-box meshes, pooled)
+    Game.ts                    run state, scoring, track items
+test/                          Vitest specs
+docs/plan/                     planning scratch pads (architecture, pose layer, procgen, testing, tools)
+docs/artifacts/                platform concept and Game 01 spec pages (open in a browser)
+.claude/skills/                three.js skills for Claude Code (from CloudAI-X/threejs-skills, MIT)
+```
+
+## Tools for the art pass
+
+- **three.js skills** for Claude Code are installed in `.claude/skills/` so code follows the
+  current three.js API.
+- **glTF-Transform** is a dev dependency. Optimise any GLB before adding it:
+  `npx gltf-transform optimize in.glb public/models/out.glb --compress meshopt`
+- **Blender MCP** needs Blender running on your own computer; see
+  [docs/blender-mcp.md](docs/blender-mcp.md).
+- Research and the recommended asset pipeline: [docs/plan/07-3d-animation-tools.md](docs/plan/07-3d-animation-tools.md).

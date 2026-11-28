@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#152232" />
+    <title>Street Runner · Funzone</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Atkinson+Hyperlegible:wght@400;700&display=swap" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <!-- HUD -->
+    <div id="hud" class="hud" hidden>
+      <div class="hud-left">
+        <div class="stat"><span>Distance</span><b id="hudDist">0 m</b></div>
+        <div class="stat"><span>Coins</span><b id="hudCoins" class="gold">0</b></div>
+        <div id="hudLives" class="lives"></div>
+      </div>
+      <div class="hud-mid">
+        <div id="laneDots" class="lanes"><i></i><i class="on"></i><i></i></div>
+        <div id="hudStage" class="stage">Warm-up</div>
+      </div>
+      <div class="hud-right">
+        <canvas id="preview" width="160" height="120"></canvas>
+        <span id="trackDot" class="dot"></span>
+        <button id="pauseBtn" class="icon" aria-label="Pause">II</button>
+      </div>
+    </div>
+    <div id="toast" class="toast" hidden></div>
+
+    <!-- Screens -->
+    <section id="sStart" class="screen">
+      <div class="card">
+        <p class="eyebrow">Funzone · Game 01</p>
+        <h1>Street Runner</h1>
+        <p>Run down an endless street. Jump the yellow things, duck the teal things, and step out of the way of the red things, using your whole body.</p>
+        <ol class="setup">
+          <li>Stand your phone or tablet up sideways at about waist height.</li>
+          <li>Clear about 2 m of floor and step back 2 to 3 m.</li>
+          <li>Make sure the room is well lit, facing the light.</li>
+        </ol>
+        <div class="row">
+          <button id="btnCamera" class="primary">Play with camera</button>
+          <button id="btnKeys">Play with keys / swipes</button>
+        </div>
+        <p id="camNote" class="note">The camera picture never leaves your device. Only body points are used.</p>
+        <p class="best">Best: <b id="bestScore">0</b></p>
+      </div>
+    </section>
+
+    <section id="sLoading" class="screen" hidden>
+      <div class="card center"><div class="spinner"></div><p id="loadingMsg">Starting camera…</p></div>
+    </section>
+
+    <section id="sCalib" class="screen" hidden>
+      <div class="card calib">
+        <h2>Stand in the middle, arms by your sides</h2>
+        <canvas id="calibCanvas" width="480" height="360"></canvas>
+        <div class="bar"><i id="calibBar"></i></div>
+        <p id="calibMsg" class="msg">Step into view</p>
+        <div class="row">
+          <label class="check"><input id="noFeet" type="checkbox" /> Small room: my feet don't fit</label>
+          <button id="btnCalibBack">Back</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="sReady" class="screen" hidden>
+      <div class="card center">
+        <h2>Ready?</h2>
+        <div class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="track" /><circle id="ringFill" cx="50" cy="50" r="44" class="fill" /></svg><span class="ringlabel">HANDS<br />UP</span></div>
+        <p id="readyMsg">Raise both hands above your head and hold to start.</p>
+        <div class="legend">
+          <span><i class="sw jump"></i>Jump</span><span><i class="sw duck"></i>Duck</span><span><i class="sw dodge"></i>Step aside</span>
+        </div>
+        <div class="row"><button id="btnGo" class="primary">Start</button><button id="btnRecal">Recalibrate</button></div>
+      </div>
+    </section>
+
+    <section id="sCount" class="screen clear" hidden><div id="countNum" class="count">3</div></section>
+
+    <section id="sPause" class="screen" hidden>
+      <div class="card center">
+        <h2>Paused</h2>
+        <p id="pauseMsg">Raise both hands to carry on.</p>
+        <div class="row"><button id="btnResume" class="primary">Resume</button><button id="btnPauseRecal">Recalibrate</button><button id="btnQuit">Quit</button></div>
+      </div>
+    </section>
+
+    <section id="sOver" class="screen" hidden>
+      <div class="card center">
+        <h2>Run over</h2>
+        <div class="results">
+          <div><span>Distance</span><b id="rDist">0 m</b></div>
+          <div><span>Coins</span><b id="rCoins">0</b></div>
+          <div><span>Score</span><b id="rScore">0</b></div>
+        </div>
+        <p id="rBest" class="note"></p>
+        <p>Raise both hands for a new street.</p>
+        <div class="row"><button id="btnAgain" class="primary">New street</button><button id="btnSame">Same street again</button><button id="btnMenu">Menu</button></div>
+      </div>
+    </section>
+
+    <div class="rotate">Turn your device sideways for the best view.</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

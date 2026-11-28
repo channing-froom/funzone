@@ -1,0 +1,62 @@
+import type { Lane } from "../../platform/motion/events";
+
+export type Action = "jump" | "duck" | "dodge";
+export type Kind =
+  | "hurdle" | "puddle" | "bump" | "board"
+  | "awning" | "sign" | "branch"
+  | "car" | "barrier" | "skip" | "crates";
+
+export interface KindSpec {
+  action: Action;
+  /** Vertical hit volume in metres. */
+  y0: number;
+  y1: number;
+  /** Depth along the street in metres. */
+  depth: number;
+}
+
+export const KINDS: Record<Kind, KindSpec> = {
+  hurdle: { action: "jump", y0: 0, y1: 0.6, depth: 0.3 },
+  puddle: { action: "jump", y0: 0, y1: 0.25, depth: 1.4 },
+  bump: { action: "jump", y0: 0, y1: 0.45, depth: 0.8 },
+  board: { action: "jump", y0: 0, y1: 0.7, depth: 0.5 },
+  awning: { action: "duck", y0: 1.1, y1: 2.4, depth: 0.8 },
+  sign: { action: "duck", y0: 1.1, y1: 2.0, depth: 0.3 },
+  branch: { action: "duck", y0: 1.1, y1: 2.2, depth: 0.5 },
+  car: { action: "dodge", y0: 0, y1: 3, depth: 3.2 },
+  barrier: { action: "dodge", y0: 0, y1: 3, depth: 0.6 },
+  skip: { action: "dodge", y0: 0, y1: 3, depth: 1.8 },
+  crates: { action: "dodge", y0: 0, y1: 3, depth: 1.2 },
+};
+
+/** Lane index 0..2 → pool of [kind, weight]. Each lane has its own personality. */
+export const POOLS: readonly (readonly (readonly [Kind, number])[])[] = [
+  // left · shopfront pavement (duck-heavy)
+  [["awning", 22], ["sign", 18], ["board", 20], ["crates", 10]],
+  // centre · the road (dodge-heavy)
+  [["car", 22], ["barrier", 15], ["bump", 20], ["sign", 5]],
+  // right · park edge (jump-heavy)
+  [["hurdle", 25], ["puddle", 20], ["branch", 15], ["skip", 10]],
+];
+
+export const LANE_X = 2; // metres between lane centres
+export const laneX = (l: Lane | number) => l * LANE_X;
+
+export const CFG = {
+  rowLen: 4, // minimum metres between rows
+  lookAheadS: 6, // generate this many seconds of street ahead
+  jumpVel: 7.0,
+  gravity: 20,
+  jumpBufferMs: 120,
+  duckMinS: 0.4,
+  laneSlideS: 0.18,
+  runnerHeight: 1.8,
+  duckHeight: 0.9,
+  runnerHalfW: 0.35,
+  obstacleHalfW: 0.8,
+  forgive: 0.1,
+  ghostS: 1.0,
+  lives: 3,
+  coinValue: 10,
+  maxStreak: 3,
+};

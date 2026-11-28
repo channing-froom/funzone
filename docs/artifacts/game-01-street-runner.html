@@ -1,0 +1,487 @@
+<title>Game 01 Street Runner</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: same playbook system as the platform concept; a big "screen" hero, then rule cards and a live generator plate. */
+:root{
+  --bg:#EDF0F4; --surface:#FFFFFF; --ink:#152232; --muted:#566377; --line:#CBD3DE;
+  --accent:#0A6F77; --accent-soft:#D3ECEC; --hazard:#E0A100; --hazard-soft:#FBEFC8;
+  --good:#2E7D4F; --warn:#B5651D; --bad:#B23A48; --bad-soft:#F6DADD;
+  --body-bone:#152232; --joint:#0A6F77;
+  /* street scene (day) */
+  --sky:#BFDCEB; --road:#5B6573; --lane:#F4F6F8; --walk:#C9CED6; --bldg1:#8A97A8; --bldg2:#A8B3C2; --win:#E8EEF4; --coin:#E0A100; --runner:#152232; --runner-top:#0A6F77;
+  --f-display:"Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --f-body:"Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  --f-mono:"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0F1720; --surface:#17222E; --ink:#E6ECF2; --muted:#9AA8B8; --line:#2C3A4A;
+  --accent:#3FC1C4; --accent-soft:#163C42; --hazard:#F2C744; --hazard-soft:#3A3218;
+  --good:#5CC48A; --warn:#E39A55; --bad:#E5707D; --bad-soft:#3E1E24; --body-bone:#E6ECF2; --joint:#3FC1C4;
+  --sky:#1B2A44; --road:#2E3642; --lane:#C9D2DC; --walk:#465161; --bldg1:#26334A; --bldg2:#33425C; --win:#F2C744; --coin:#F2C744; --runner:#E6ECF2; --runner-top:#3FC1C4; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0F1720; --surface:#17222E; --ink:#E6ECF2; --muted:#9AA8B8; --line:#2C3A4A;
+  --accent:#3FC1C4; --accent-soft:#163C42; --hazard:#F2C744; --hazard-soft:#3A3218;
+  --good:#5CC48A; --warn:#E39A55; --bad:#E5707D; --bad-soft:#3E1E24; --body-bone:#E6ECF2; --joint:#3FC1C4;
+  --sky:#1B2A44; --road:#2E3642; --lane:#C9D2DC; --walk:#465161; --bldg1:#26334A; --bldg2:#33425C; --win:#F2C744; --coin:#F2C744; --runner:#E6ECF2; --runner-top:#3FC1C4; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:17px;line-height:1.6;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));padding-block:0 64px}
+.wrap{max-width:1040px;margin:0 auto}
+.col{max-width:760px}
+h1,h2,h3{font-family:var(--f-display);line-height:1.1;text-wrap:balance;margin:0}
+h1{font-size:clamp(2.2rem,6vw,3.6rem);font-weight:800;letter-spacing:-.02em}
+h2{font-size:clamp(1.55rem,3.4vw,2.1rem);font-weight:700;letter-spacing:-.01em}
+h3{font-size:1.15rem;font-weight:700}
+p{margin:0}
+.eyebrow{font-family:var(--f-mono);font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.mono{font-family:var(--f-mono);font-size:.86em}
+section{display:grid;gap:18px;padding-block:44px;border-top:1px solid var(--line)}
+.stack{display:grid;gap:14px}
+.tag{display:inline-block;font-family:var(--f-mono);font-size:.72rem;letter-spacing:.06em;padding:2px 8px;border-radius:4px;background:var(--accent-soft);color:var(--accent);font-weight:600}
+.placeholder{border:1.5px dashed var(--muted);border-radius:6px;padding:1px 8px;font-family:var(--f-mono);font-size:.8em;color:var(--muted);white-space:nowrap}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg text{font-family:var(--f-mono)}
+
+header.hero{padding-block:44px 30px;display:grid;gap:20px}
+.hero .lede{font-size:1.2rem;color:var(--muted);max-width:660px}
+.facts{display:flex;flex-wrap:wrap;gap:8px}
+.screen{background:var(--ink);border-radius:22px;padding:12px;max-width:100%}
+.screen svg{display:block;width:100%;height:auto;border-radius:12px}
+.plate{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px;overflow-x:auto}
+figcaption{font-size:.85rem;color:var(--muted);margin-top:10px}
+figure{margin:0}
+
+ol.steps{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;counter-reset:s}
+ol.steps li{counter-increment:s;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:6px;align-content:start}
+ol.steps li::before{content:"Step " counter(s);font-family:var(--f-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:600}
+ol.steps p{font-size:.92rem}
+
+.map{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.mv{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;grid-template-columns:96px 1fr;gap:14px;align-items:center;min-width:0}
+.mv svg{width:96px;height:96px}
+.mv h3{font-size:1.05rem}
+.mv p{font-size:.88rem;color:var(--muted)}
+.mv .does{font-family:var(--f-mono);font-size:.76rem;color:var(--ink);margin-top:4px}
+
+.lanes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.lanecard{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px;display:grid;gap:12px;align-content:start;min-width:0}
+.lanecard .hdr{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.obs{display:grid;gap:10px}
+.ob{display:grid;grid-template-columns:56px 1fr auto;gap:10px;align-items:center;font-size:.9rem}
+.ob svg{width:56px;height:40px}
+.act{font-family:var(--f-mono);font-size:.68rem;letter-spacing:.06em;text-transform:uppercase;padding:2px 7px;border-radius:4px;font-weight:600}
+.act.j{background:var(--hazard-soft);color:var(--warn)}
+.act.d{background:var(--accent-soft);color:var(--accent)}
+.act.x{background:var(--bad-soft);color:var(--bad)}
+.bar{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px}
+.bar span{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.78rem;color:var(--muted);font-family:var(--f-mono)}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:620px;font-size:.9rem;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:var(--f-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;background:var(--bg)}
+tr:last-child td{border-bottom:0}
+
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.rule{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:6px;align-content:start;min-width:0}
+.rule .id{font-family:var(--f-mono);font-size:.72rem;color:var(--accent);font-weight:600;letter-spacing:.06em}
+.rule p{font-size:.9rem}
+pre{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto;font-family:var(--f-mono);font-size:.8rem;line-height:1.55;color:var(--ink)}
+
+.gen{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:24px;align-items:start}
+@media (max-width:720px){.gen{grid-template-columns:1fr}}
+.gen svg{width:100%;max-width:300px;height:auto;display:block;margin:0 auto}
+.genctl{display:grid;gap:12px}
+.genctl .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button{font-family:var(--f-body);font-size:.95rem;font-weight:700;background:var(--accent);color:var(--surface);border:0;border-radius:8px;padding:9px 16px;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent);border:1.5px solid var(--accent)}
+label{font-size:.9rem;color:var(--muted)}
+input[type=range]{accent-color:var(--accent);width:180px;max-width:100%}
+.stat{font-family:var(--f-mono);font-size:.82rem;color:var(--muted)}
+.genlog{font-size:.88rem;display:grid;gap:4px;margin:0;padding-left:18px}
+
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.mode{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:8px;align-content:start}
+.mode svg{width:100%;height:auto}
+.mode p{font-size:.9rem}
+ul.plain{margin:0;padding-left:20px;display:grid;gap:6px}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- obstacle glyphs, 56x40 -->
+    <symbol id="o-hurdle" viewBox="0 0 56 40"><rect x="8" y="16" width="40" height="7" rx="2" fill="var(--hazard)"/><rect x="10" y="16" width="4" height="22" fill="var(--muted)"/><rect x="42" y="16" width="4" height="22" fill="var(--muted)"/><rect x="18" y="16" width="6" height="7" fill="var(--surface)"/><rect x="32" y="16" width="6" height="7" fill="var(--surface)"/></symbol>
+    <symbol id="o-puddle" viewBox="0 0 56 40"><ellipse cx="28" cy="32" rx="24" ry="6" fill="var(--accent)" opacity=".55"/><ellipse cx="22" cy="31" rx="6" ry="1.5" fill="var(--surface)"/></symbol>
+    <symbol id="o-board" viewBox="0 0 56 40"><path d="M18 38 L26 12 L30 12 L38 38" fill="none" stroke="var(--muted)" stroke-width="3"/><rect x="17" y="14" width="22" height="16" rx="2" fill="var(--hazard)"/><rect x="21" y="19" width="14" height="2" fill="var(--ink)"/><rect x="21" y="24" width="10" height="2" fill="var(--ink)"/></symbol>
+    <symbol id="o-bump" viewBox="0 0 56 40"><path d="M4 38 Q28 18 52 38 Z" fill="var(--hazard)"/><path d="M14 33 L18 29 M26 30 L30 26 M38 33 L42 29" stroke="var(--ink)" stroke-width="2"/></symbol>
+    <symbol id="o-awning" viewBox="0 0 56 40"><rect x="6" y="4" width="44" height="10" fill="var(--accent)"/><path d="M6 14 l5.5 5 l5.5 -5 l5.5 5 l5.5 -5 l5.5 5 l5.5 -5 l5.5 5 l5.5 -5" fill="var(--accent)"/><rect x="6" y="14" width="3" height="24" fill="var(--muted)"/><rect x="47" y="14" width="3" height="24" fill="var(--muted)"/></symbol>
+    <symbol id="o-sign" viewBox="0 0 56 40"><rect x="4" y="2" width="48" height="3" fill="var(--muted)"/><line x1="18" y1="5" x2="18" y2="10" stroke="var(--muted)" stroke-width="2"/><line x1="38" y1="5" x2="38" y2="10" stroke="var(--muted)" stroke-width="2"/><rect x="12" y="10" width="32" height="12" rx="2" fill="var(--accent)"/><text x="28" y="19.5" font-size="8" text-anchor="middle" fill="var(--surface)">OPEN</text></symbol>
+    <symbol id="o-branch" viewBox="0 0 56 40"><path d="M2 6 Q28 12 54 8" stroke="var(--muted)" stroke-width="4" fill="none"/><circle cx="16" cy="13" r="6" fill="var(--good)"/><circle cx="30" cy="15" r="7" fill="var(--good)"/><circle cx="44" cy="13" r="6" fill="var(--good)"/></symbol>
+    <symbol id="o-car" viewBox="0 0 56 40"><rect x="6" y="16" width="44" height="16" rx="4" fill="var(--bad)"/><path d="M14 16 L19 7 L37 7 L42 16 Z" fill="var(--bad)"/><path d="M18 15 L21 9 L27 9 L27 15 Z M30 15 L30 9 L35 9 L38 15 Z" fill="var(--surface)"/><circle cx="16" cy="33" r="5" fill="var(--ink)"/><circle cx="40" cy="33" r="5" fill="var(--ink)"/></symbol>
+    <symbol id="o-bus" viewBox="0 0 56 40"><rect x="4" y="4" width="48" height="30" rx="4" fill="var(--bad)"/><rect x="8" y="9" width="10" height="9" fill="var(--surface)"/><rect x="22" y="9" width="10" height="9" fill="var(--surface)"/><rect x="36" y="9" width="12" height="9" fill="var(--surface)"/><circle cx="14" cy="35" r="4" fill="var(--ink)"/><circle cx="42" cy="35" r="4" fill="var(--ink)"/></symbol>
+    <symbol id="o-barrier" viewBox="0 0 56 40"><rect x="4" y="8" width="48" height="24" rx="2" fill="var(--bad)"/><path d="M8 8 L20 32 M22 8 L34 32 M36 8 L48 32" stroke="var(--surface)" stroke-width="5"/></symbol>
+    <symbol id="o-skip" viewBox="0 0 56 40"><path d="M6 12 L50 12 L45 36 L11 36 Z" fill="var(--bad)"/><rect x="4" y="9" width="48" height="4" fill="var(--ink)"/></symbol>
+    <symbol id="o-coin" viewBox="0 0 56 40"><circle cx="28" cy="20" r="11" fill="var(--coin)"/><circle cx="28" cy="20" r="6" fill="none" stroke="var(--surface)" stroke-width="2"/></symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+<header class="hero">
+  <div class="eyebrow">Game 01 · part of <span class="placeholder">COLLECTION_NAME</span> · v0.1</div>
+  <h1>Street Runner <span class="placeholder" style="font-size:.32em;vertical-align:middle">working title</span></h1>
+  <p class="lede">You are running down an endless street with three lanes. Every lane throws its own kind of trouble at you. Jump over it, duck under it, or step out of its way, using your actual body.</p>
+  <div class="facts"><span class="tag">1–2 players</span><span class="tag">2–4 min rounds</span><span class="tag">jump · duck · sidestep</span><span class="tag">new street every run</span></div>
+
+  <figure>
+    <div class="screen">
+      <svg viewBox="0 0 900 420" role="img" aria-label="Game screen mock-up: a three-lane street in perspective with an awning over the left lane, a hurdle in the right lane, a parked car further up the centre lane, a coin trail showing the safe path, the runner seen from behind, and a camera skeleton preview in the top right corner.">
+        <rect width="900" height="420" fill="var(--sky)"/>
+        <!-- buildings left -->
+        <polygon points="0,40 140,70 140,420 0,420" fill="var(--bldg1)"/>
+        <polygon points="140,70 300,105 300,250 140,420" fill="var(--bldg2)"/>
+        <polygon points="300,105 400,128 400,180 300,250" fill="var(--bldg1)"/>
+        <!-- buildings right -->
+        <polygon points="900,30 760,64 760,420 900,420" fill="var(--bldg1)"/>
+        <polygon points="760,64 600,104 600,250 760,420" fill="var(--bldg2)"/>
+        <polygon points="600,104 500,128 500,180 600,250" fill="var(--bldg1)"/>
+        <!-- windows -->
+        <g fill="var(--win)" opacity=".8">
+          <rect x="30" y="100" width="34" height="40"/><rect x="80" y="110" width="34" height="40"/><rect x="30" y="190" width="34" height="40"/><rect x="80" y="196" width="34" height="40"/>
+          <rect x="836" y="94" width="34" height="40"/><rect x="786" y="104" width="34" height="40"/><rect x="836" y="184" width="34" height="40"/><rect x="786" y="190" width="34" height="40"/>
+          <polygon points="180,120 220,128 220,165 180,160"/><polygon points="240,133 270,140 270,172 240,168"/>
+          <polygon points="720,120 680,128 680,165 720,160"/><polygon points="660,133 630,140 630,172 660,168"/>
+        </g>
+        <!-- pavement + road -->
+        <polygon points="450,140 0,420 60,420" fill="var(--walk)"/>
+        <polygon points="450,140 900,420 840,420" fill="var(--walk)"/>
+        <polygon points="450,140 60,420 840,420" fill="var(--road)"/>
+        <line x1="450" y1="140" x2="320" y2="420" stroke="var(--lane)" stroke-width="4" stroke-dasharray="22 18"/>
+        <line x1="450" y1="140" x2="580" y2="420" stroke="var(--lane)" stroke-width="4" stroke-dasharray="22 18"/>
+        <!-- far obstacles t=.2 -->
+        <rect x="380" y="186" width="36" height="5" fill="var(--hazard)"/><rect x="382" y="186" width="3" height="10" fill="var(--muted)"/><rect x="411" y="186" width="3" height="10" fill="var(--muted)"/>
+        <rect x="508" y="180" width="40" height="16" rx="2" fill="var(--bad)"/>
+        <!-- car centre t=.35 -->
+        <g>
+          <rect x="414" y="206" width="72" height="28" rx="5" fill="var(--bad)"/>
+          <path d="M426 206 L434 192 L466 192 L474 206 Z" fill="var(--bad)"/>
+          <path d="M432 205 L437 196 L448 196 L448 205 Z M452 205 L452 196 L463 196 L468 205 Z" fill="var(--sky)"/>
+          <rect x="420" y="232" width="12" height="7" fill="var(--ink)"/><rect x="468" y="232" width="12" height="7" fill="var(--ink)"/>
+        </g>
+        <!-- left awning t=.55 -->
+        <g>
+          <rect x="244" y="212" width="4" height="82" fill="var(--muted)"/><rect x="366" y="212" width="4" height="82" fill="var(--muted)"/>
+          <rect x="240" y="196" width="134" height="18" fill="var(--accent)"/>
+          <path d="M240 214 l11.2 9 l11.2 -9 l11.2 9 l11.2 -9 l11.2 9 l11.2 -9 l11.2 9 l11.2 -9 l11.2 9 l11.2 -9 l11.2 9 l11.2 -9" fill="var(--accent)"/>
+        </g>
+        <!-- right hurdle t=.55 -->
+        <g>
+          <rect x="530" y="262" width="126" height="12" rx="3" fill="var(--hazard)"/>
+          <rect x="556" y="262" width="16" height="12" fill="var(--surface)"/><rect x="606" y="262" width="16" height="12" fill="var(--surface)"/>
+          <rect x="534" y="262" width="6" height="32" fill="var(--muted)"/><rect x="646" y="262" width="6" height="32" fill="var(--muted)"/>
+        </g>
+        <!-- coin trail -->
+        <g fill="var(--coin)">
+          <circle cx="450" cy="350" r="9"/><circle cx="450" cy="322" r="8"/><circle cx="450" cy="294" r="7"/><circle cx="520" cy="266" r="6"/><circle cx="541" cy="238" r="5"/>
+        </g>
+        <!-- runner from behind -->
+        <g stroke="var(--runner)" stroke-width="10" stroke-linecap="round" fill="none">
+          <line x1="450" y1="350" x2="432" y2="408"/><line x1="450" y1="350" x2="474" y2="396"/>
+          <line x1="450" y1="304" x2="420" y2="336"/><line x1="450" y1="304" x2="482" y2="324"/>
+        </g>
+        <rect x="433" y="296" width="34" height="58" rx="12" fill="var(--runner-top)"/>
+        <circle cx="450" cy="282" r="16" fill="var(--runner)"/>
+        <ellipse cx="450" cy="414" rx="40" ry="5" fill="var(--ink)" opacity=".25"/>
+        <!-- HUD -->
+        <g>
+          <rect x="18" y="16" width="176" height="56" rx="10" fill="var(--ink)" opacity=".78"/>
+          <text x="34" y="40" font-size="13" fill="var(--sky)">DISTANCE</text>
+          <text x="34" y="62" font-size="20" font-weight="600" fill="var(--surface)">1,284 m</text>
+          <text x="130" y="40" font-size="13" fill="var(--sky)">COINS</text>
+          <text x="130" y="62" font-size="20" font-weight="600" fill="var(--coin)">47</text>
+          <g fill="var(--bad)"><circle cx="32" cy="88" r="7"/><circle cx="52" cy="88" r="7"/></g><circle cx="72" cy="88" r="7" fill="none" stroke="var(--bad)" stroke-width="2"/>
+        </g>
+        <g>
+          <rect x="752" y="16" width="130" height="100" rx="10" fill="var(--ink)" opacity=".85"/>
+          <g stroke="var(--surface)" stroke-width="3" stroke-linecap="round" fill="none">
+            <circle cx="817" cy="38" r="7"/><line x1="817" y1="45" x2="817" y2="74"/><line x1="817" y1="52" x2="803" y2="66"/><line x1="817" y1="52" x2="831" y2="66"/><line x1="817" y1="74" x2="808" y2="104"/><line x1="817" y1="74" x2="826" y2="104"/>
+          </g>
+          <line x1="795" y1="22" x2="795" y2="112" stroke="var(--sky)" stroke-dasharray="3 4" opacity=".6"/><line x1="839" y1="22" x2="839" y2="112" stroke="var(--sky)" stroke-dasharray="3 4" opacity=".6"/>
+          <circle cx="870" cy="28" r="4" fill="var(--good)"/>
+        </g>
+        <!-- lane indicator -->
+        <g>
+          <rect x="390" y="16" width="120" height="22" rx="11" fill="var(--ink)" opacity=".78"/>
+          <circle cx="420" cy="27" r="5" fill="var(--sky)" opacity=".5"/><circle cx="450" cy="27" r="7" fill="var(--coin)"/><circle cx="480" cy="27" r="5" fill="var(--sky)" opacity=".5"/>
+        </g>
+      </svg>
+    </div>
+    <figcaption>Mock-up of the play screen. Top left: distance, coins, lives. Top centre: which lane the camera thinks you are in. Top right: your live skeleton with lane boundaries, and a green dot when tracking is solid. The coin trail hints at a safe line through the next few rows.</figcaption>
+  </figure>
+</header>
+
+<!-- HOW TO PLAY -->
+<section id="play">
+  <div class="col stack"><div class="eyebrow">For players</div><h2>How to play</h2></div>
+  <ol class="steps">
+    <li><h3>Set up</h3><p>Stand the phone or tablet up in landscape at about waist height. Clear a space about 2 m wide and step back 2 to 3 m until your whole body fits the outline on screen.</p></li>
+    <li><h3>Calibrate</h3><p>Stand tall in the middle with your arms by your sides for three seconds. Then step left, step right, jump once and duck once so the game learns how you move.</p></li>
+    <li><h3>Start</h3><p>Raise both hands above your head and hold until the ring fills. The countdown starts and your runner sets off.</p></li>
+    <li><h3>Survive</h3><p>Yellow things are low: <b>jump</b>. Teal things are high: <b>duck</b>. Red things fill the lane: <b>step</b> into another lane. Grab coins along the way.</p></li>
+    <li><h3>Finish</h3><p>You have three lives. A hit costs one and gives a second of ghost mode. The run ends on the third hit; your score is distance plus coins.</p></li>
+  </ol>
+</section>
+
+<!-- MOTION MAP -->
+<section id="controls">
+  <div class="col stack"><div class="eyebrow">Controls</div><h2>Motion mapping</h2><p>The game only listens to these events from the platform's motion layer. Detection rules and thresholds are in the platform concept.</p></div>
+  <div class="map">
+    <div class="mv">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><line x1="6" y1="94" x2="94" y2="94" stroke="var(--line)" stroke-width="2"/><g stroke="var(--body-bone)" stroke-width="5" stroke-linecap="round" fill="none"><circle cx="50" cy="16" r="8" fill="var(--surface)"/><line x1="50" y1="25" x2="50" y2="52"/><line x1="50" y1="31" x2="34" y2="18"/><line x1="50" y1="31" x2="66" y2="18"/><path d="M50 52 L40 64 L44 78"/><path d="M50 52 L60 64 L56 78"/></g><rect x="30" y="84" width="40" height="5" fill="var(--hazard)"/></svg>
+      <div><h3>Jump</h3><p>Jump with both feet. A small hop is enough.</p><div class="does">→ clears hurdles, puddles, bumps</div></div>
+    </div>
+    <div class="mv">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><line x1="6" y1="94" x2="94" y2="94" stroke="var(--line)" stroke-width="2"/><rect x="22" y="14" width="56" height="7" fill="var(--accent)"/><g stroke="var(--body-bone)" stroke-width="5" stroke-linecap="round" fill="none"><circle cx="50" cy="44" r="8" fill="var(--surface)"/><line x1="50" y1="53" x2="48" y2="70"/><line x1="49" y1="58" x2="34" y2="66"/><line x1="49" y1="58" x2="64" y2="66"/><path d="M48 70 L34 80 L40 93"/><path d="M48 70 L62 80 L58 93"/></g></svg>
+      <div><h3>Duck</h3><p>Squat or bend down, and stay low until it passes.</p><div class="does">→ slides under awnings, signs, branches</div></div>
+    </div>
+    <div class="mv">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><line x1="6" y1="94" x2="94" y2="94" stroke="var(--line)" stroke-width="2"/><g stroke="var(--body-bone)" stroke-width="5" stroke-linecap="round" fill="none"><circle cx="30" cy="20" r="8" fill="var(--surface)"/><line x1="30" y1="29" x2="30" y2="56"/><line x1="30" y1="35" x2="18" y2="50"/><line x1="30" y1="35" x2="42" y2="50"/><line x1="30" y1="56" x2="20" y2="92"/><line x1="30" y1="56" x2="40" y2="92"/></g><path d="M86 70 L56 70" stroke="var(--accent)" stroke-width="4"/><path d="M60 62 L52 70 L60 78" stroke="var(--accent)" stroke-width="4" fill="none"/></svg>
+      <div><h3>Step left / right</h3><p>Your position is your lane. Stand left, middle or right of your calibrated spot.</p><div class="does">→ changes lane, dodges cars and barriers</div></div>
+    </div>
+    <div class="mv">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><line x1="6" y1="94" x2="94" y2="94" stroke="var(--line)" stroke-width="2"/><g stroke="var(--body-bone)" stroke-width="5" stroke-linecap="round" fill="none"><circle cx="50" cy="34" r="8" fill="var(--surface)"/><line x1="50" y1="43" x2="50" y2="68"/><line x1="50" y1="48" x2="34" y2="12"/><line x1="50" y1="48" x2="66" y2="12"/><line x1="50" y1="68" x2="40" y2="92"/><line x1="50" y1="68" x2="60" y2="92"/></g></svg>
+      <div><h3>Both hands up (hold)</h3><p>Hold for one second.</p><div class="does">→ start, pause, resume</div></div>
+    </div>
+    <div class="mv">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><line x1="6" y1="94" x2="94" y2="94" stroke="var(--line)" stroke-width="2"/><g stroke="var(--body-bone)" stroke-width="5" stroke-linecap="round" fill="none"><circle cx="46" cy="18" r="8" fill="var(--surface)"/><line x1="46" y1="27" x2="46" y2="54"/><line x1="46" y1="33" x2="32" y2="48"/><line x1="46" y1="33" x2="60" y2="42"/><path d="M46 54 L40 72 L42 92"/><path d="M46 54 L62 64 L58 78"/></g><path d="M72 84 q5 -8 10 0 q5 8 10 0" stroke="var(--accent)" stroke-width="3" fill="none"/></svg>
+      <div><h3>Run in place <span class="tag">optional</span></h3><p>Faster steps add a speed boost and double coins for as long as you keep it up.</p><div class="does">→ boost meter</div></div>
+    </div>
+    <div class="mv">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><line x1="6" y1="94" x2="94" y2="94" stroke="var(--line)" stroke-width="2"/><g stroke="var(--body-bone)" stroke-width="5" stroke-linecap="round" fill="none"><circle cx="36" cy="22" r="8" fill="var(--surface)"/><line x1="38" y1="31" x2="50" y2="58"/><line x1="41" y1="38" x2="28" y2="52"/><line x1="41" y1="38" x2="56" y2="46"/><line x1="50" y1="58" x2="44" y2="92"/><line x1="50" y1="58" x2="58" y2="92"/></g></svg>
+      <div><h3>Lean <span class="tag">narrow-room mode</span></h3><p>Tilt your shoulders instead of stepping, for small rooms or seated play.</p><div class="does">→ changes lane</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- LANES -->
+<section id="lanes">
+  <div class="col stack"><div class="eyebrow">World</div><h2>Three lanes, three personalities</h2><p>Each lane draws from its own obstacle pool, so the lanes feel different and players learn which lane suits them. A lane that is mostly ducking is a different workout from one that is mostly jumping.</p></div>
+  <div class="legend"><span><span class="sw" style="background:var(--hazard)"></span>jump</span><span><span class="sw" style="background:var(--accent)"></span>duck</span><span><span class="sw" style="background:var(--bad)"></span>dodge (lane blocked)</span><span><span class="sw" style="background:var(--line)"></span>empty</span></div>
+  <div class="lanes">
+    <div class="lanecard">
+      <div class="hdr"><h3>Left · Shopfront pavement</h3><span class="tag">duck-heavy</span></div>
+      <div class="bar" aria-label="Mix: 20% jump, 40% duck, 10% dodge, 30% empty"><span style="width:20%;background:var(--hazard)"></span><span style="width:40%;background:var(--accent)"></span><span style="width:10%;background:var(--bad)"></span><span style="width:30%;background:var(--line)"></span></div>
+      <div class="obs">
+        <div class="ob"><svg><use href="#o-awning"/></svg><span>Café awning</span><span class="act d">duck</span></div>
+        <div class="ob"><svg><use href="#o-sign"/></svg><span>Hanging shop sign</span><span class="act d">duck</span></div>
+        <div class="ob"><svg><use href="#o-board"/></svg><span>Sandwich board</span><span class="act j">jump</span></div>
+        <div class="ob"><svg><use href="#o-skip"/></svg><span>Delivery crates (stacked)</span><span class="act x">dodge</span></div>
+      </div>
+    </div>
+    <div class="lanecard">
+      <div class="hdr"><h3>Centre · The road</h3><span class="tag">dodge-heavy</span></div>
+      <div class="bar" aria-label="Mix: 20% jump, 5% duck, 45% dodge, 30% empty"><span style="width:20%;background:var(--hazard)"></span><span style="width:5%;background:var(--accent)"></span><span style="width:45%;background:var(--bad)"></span><span style="width:30%;background:var(--line)"></span></div>
+      <div class="obs">
+        <div class="ob"><svg><use href="#o-car"/></svg><span>Parked car</span><span class="act x">dodge</span></div>
+        <div class="ob"><svg><use href="#o-bus"/></svg><span>Bus (2 rows long)</span><span class="act x">dodge</span></div>
+        <div class="ob"><svg><use href="#o-barrier"/></svg><span>Road-works barrier</span><span class="act x">dodge</span></div>
+        <div class="ob"><svg><use href="#o-bump"/></svg><span>Speed bump</span><span class="act j">jump</span></div>
+      </div>
+    </div>
+    <div class="lanecard">
+      <div class="hdr"><h3>Right · Park edge</h3><span class="tag">jump-heavy</span></div>
+      <div class="bar" aria-label="Mix: 45% jump, 15% duck, 10% dodge, 30% empty"><span style="width:45%;background:var(--hazard)"></span><span style="width:15%;background:var(--accent)"></span><span style="width:10%;background:var(--bad)"></span><span style="width:30%;background:var(--line)"></span></div>
+      <div class="obs">
+        <div class="ob"><svg><use href="#o-hurdle"/></svg><span>Low hedge / hurdle</span><span class="act j">jump</span></div>
+        <div class="ob"><svg><use href="#o-puddle"/></svg><span>Puddle</span><span class="act j">jump</span></div>
+        <div class="ob"><svg><use href="#o-branch"/></svg><span>Low tree branch</span><span class="act d">duck</span></div>
+        <div class="ob"><svg><use href="#o-skip"/></svg><span>Skip bin</span><span class="act x">dodge</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="col" style="font-size:.92rem;color:var(--muted)">Colour always means the same action, and each obstacle also has a distinct silhouette, so the game stays readable for colour-blind players and from 3 m away. Every 600 m the street changes theme (market, harbour, school zone) and the art swaps, but the lane roles and colours stay fixed.</p>
+</section>
+
+<!-- PROCEDURAL RULES -->
+<section id="procgen">
+  <div class="col stack"><div class="eyebrow">Design spec</div><h2>Procedural generation rules</h2><p>The street is built ahead of the player one <b>row</b> at a time. A row is a slice of street with one slot per lane. The generator fills each slot from that lane's pool, then runs fairness checks that can only make a row easier, never harder.</p></div>
+  <div class="rules">
+    <div class="rule"><span class="id">R1 · Seeded</span><h3>Every run has a seed</h3><p>One seeded random generator drives everything. Same seed, same street, so two-player versus and the daily challenge are fair.</p></div>
+    <div class="rule"><span class="id">R2 · Always a way through</span><h3>Never block all lanes</h3><p>At least one slot per row is empty or passable. Three dodge obstacles in one row are impossible; the generator clears one.</p></div>
+    <div class="rule"><span class="id">R3 · Reachable</span><h3>One lane change per gap</h3><p>The safe lane in a row must be within one lane of the previous row's safe lane, unless the gap is long enough for two sidesteps (≥ 2 × lane-change time).</p></div>
+    <div class="rule"><span class="id">R4 · Reaction budget</span><h3>Spacing grows with speed</h3><p>Gap between action rows = speed × reaction time. Reaction time starts at 1.1 s and never drops below 0.65 s, which already includes ~120 ms of camera latency.</p></div>
+    <div class="rule"><span class="id">R5 · No body spam</span><h3>Limit repeats and combos</h3><p>No more than three of the same action in a row. A jump straight after a duck needs an extra 0.3 s, because standing up takes time.</p></div>
+    <div class="rule"><span class="id">R6 · Breathers</span><h3>Rest rows</h3><p>After every 8 to 12 action rows, insert 2 to 3 empty rows with a coin arc. Good for pacing and for tired legs.</p></div>
+    <div class="rule"><span class="id">R7 · Set pieces</span><h3>Hand-made patterns</h3><p>About 20% of chunks are authored patterns (zigzag, tunnel of awnings, bus convoy, hurdle staircase) with randomised timing and mirroring.</p></div>
+    <div class="rule"><span class="id">R8 · Coin hints</span><h3>Coins show a line</h3><p>Coin trails follow one valid route through the next 3 to 5 rows. They are a hint, not the only route.</p></div>
+    <div class="rule"><span class="id">R9 · Long obstacles</span><h3>Multi-row blockers</h3><p>Buses occupy two rows. A lane can't hold a long blocker if a neighbour lane already blocks the same rows.</p></div>
+  </div>
+
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Stage</th><th>Time</th><th>Speed</th><th>Reaction time</th><th>Action rows</th><th>Set pieces</th><th>Extra</th></tr></thead>
+      <tbody>
+        <tr><td>Warm-up</td><td>0:00–0:30</td><td>6 m/s</td><td>1.10 s</td><td>50% of rows</td><td>none</td><td>one lane active at a time</td></tr>
+        <tr><td>Jog</td><td>0:30–1:30</td><td>6 → 9 m/s</td><td>1.10 → 0.90 s</td><td>65%</td><td>10%</td><td>two-lane rows appear</td></tr>
+        <tr><td>Run</td><td>1:30–2:30</td><td>9 → 12 m/s</td><td>0.90 → 0.75 s</td><td>75%</td><td>20%</td><td>buses, jump-after-duck combos</td></tr>
+        <tr><td>Sprint</td><td>2:30+</td><td>12 → 14 m/s</td><td>0.75 → 0.65 s</td><td>80%</td><td>25%</td><td>theme change every 400 m</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+<pre aria-label="Generator pseudocode"><code>function nextRow(state, rng) {
+  const d = difficultyAt(state.time)              // speed, reaction, density
+  const row = LANES.map(lane =&gt;
+    rng() &lt; d.density ? pickWeighted(rng, POOLS[lane]) : EMPTY)
+
+  if (row.every(isDodge)) row[rng.int(3)] = EMPTY // R2
+  limitStreaks(row, state.history, 3)             // R5
+  const safe = safeLanes(row)
+  if (!safe.some(l =&gt; Math.abs(l - state.lastSafe) &lt;= 1))
+    row[nearest(state.lastSafe)] = EMPTY          // R3
+
+  state.lastSafe = closest(safeLanes(row), state.lastSafe)
+  state.gap = d.speed * d.reaction + comboPenalty(row, state.prev) // R4, R5
+  if (++state.sinceRest &gt; rng.range(8, 12)) insertRestRows(state)  // R6
+  return row
+}</code></pre>
+</section>
+
+<!-- LIVE GENERATOR -->
+<section id="demo">
+  <div class="col stack"><div class="eyebrow">Try it</div><h2>Street preview</h2><p>This runs a simplified version of the rules above. Each row is one slice of street, with the far end at the top. The dotted line is the coin hint. Change the seed or the stage to see how the street changes.</p></div>
+  <div class="plate gen">
+    <svg id="genSvg" viewBox="0 0 300 560" role="img" aria-label="Top-down preview of a generated street section"></svg>
+    <div class="genctl">
+      <div class="row"><button id="reroll" type="button">New street</button><button id="daily" class="ghost" type="button">Daily seed</button></div>
+      <div class="row"><label for="stage">Stage</label><input id="stage" type="range" min="0" max="3" step="1" value="1"><span id="stageName" class="stat">Jog</span></div>
+      <div class="stat" id="seedOut">seed —</div>
+      <ul class="genlog" id="genLog"></ul>
+    </div>
+  </div>
+</section>
+
+<!-- MULTIPLAYER -->
+<section id="multi">
+  <div class="col stack"><div class="eyebrow">Modes</div><h2>Playing together</h2></div>
+  <div class="modes">
+    <div class="mode">
+      <svg viewBox="0 0 240 110" aria-hidden="true"><rect x="2" y="2" width="236" height="106" rx="8" fill="var(--road)"/><line x1="120" y1="2" x2="120" y2="108" stroke="var(--surface)" stroke-width="3"/><g stroke="var(--lane)" stroke-dasharray="6 6" stroke-width="2"><line x1="40" y1="10" x2="40" y2="100"/><line x1="80" y1="10" x2="80" y2="100"/><line x1="160" y1="10" x2="160" y2="100"/><line x1="200" y1="10" x2="200" y2="100"/></g><circle cx="60" cy="88" r="8" fill="var(--accent)"/><circle cx="180" cy="88" r="8" fill="var(--hazard)"/><use href="#o-car" x="44" y="30" width="32" height="24"/><use href="#o-car" x="164" y="30" width="32" height="24"/></svg>
+      <h3>Versus split-screen</h3><p>Two streets side by side from the same seed. The camera frame is split down the middle; each player stays in their half. Furthest distance wins.</p>
+    </div>
+    <div class="mode">
+      <svg viewBox="0 0 240 110" aria-hidden="true"><rect x="2" y="2" width="236" height="106" rx="8" fill="var(--road)"/><g stroke="var(--lane)" stroke-dasharray="6 6" stroke-width="2"><line x1="80" y1="10" x2="80" y2="100"/><line x1="160" y1="10" x2="160" y2="100"/></g><circle cx="40" cy="88" r="8" fill="var(--accent)"/><circle cx="200" cy="88" r="8" fill="var(--hazard)"/><use href="#o-awning" x="16" y="24" width="48" height="34"/><use href="#o-hurdle" x="176" y="24" width="48" height="34"/></svg>
+      <h3>Co-op relay street</h3><p>One shared street, each player owns an outer lane and the middle is shared. If one player is hit, the other can jump to revive them. Shared score.</p>
+    </div>
+    <div class="mode">
+      <svg viewBox="0 0 240 110" aria-hidden="true"><rect x="2" y="2" width="236" height="106" rx="8" fill="var(--road)"/><g stroke="var(--lane)" stroke-dasharray="6 6" stroke-width="2"><line x1="80" y1="10" x2="80" y2="100"/><line x1="160" y1="10" x2="160" y2="100"/></g><circle cx="120" cy="88" r="8" fill="var(--accent)"/><text x="120" y="50" text-anchor="middle" font-size="22" fill="var(--surface)">1 → 2</text></svg>
+      <h3>Pass and play</h3><p>For small rooms. Players take turns on the same daily seed; the leaderboard shows everyone's distance.</p>
+    </div>
+  </div>
+</section>
+
+<!-- TUNING / OPEN -->
+<section id="tuning">
+  <div class="col stack"><div class="eyebrow">For the build</div><h2>Tuning values and open questions</h2></div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Parameter</th><th>Start value</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>Row length</td><td>4 m of street</td><td>Gives about 0.6 s per row at warm-up speed</td></tr>
+        <tr><td>Obstacle visible distance</td><td>≥ 3.5 s ahead</td><td>Players read the street early from 3 m away</td></tr>
+        <tr><td>Jump airtime</td><td>0.55 s (fixed)</td><td>Game animates a full jump from a small real hop</td></tr>
+        <tr><td>Duck hold</td><td>as long as the player is low, min 0.4 s</td><td>A quick bob still clears one obstacle</td></tr>
+        <tr><td>Lane change time</td><td>0.18 s visual slide</td><td>Feels instant but readable</td></tr>
+        <tr><td>Hit forgiveness</td><td>80 ms before and after the ideal moment</td><td>Covers jitter in camera latency</td></tr>
+        <tr><td>Ghost after a hit</td><td>1.0 s</td><td>Prevents losing two lives on one cluster</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul class="plain col">
+    <li>Should the runner be a fixed character, or should players pick from a few simple avatars (colours, hats)?</li>
+    <li>Do we want a calorie or step estimate at the end of a run for the fitness angle?</li>
+    <li>Third-person behind view (as drawn) or a slightly higher camera so more of the street is visible on small phones?</li>
+    <li>Names for this game and the collection are still to be decided.</li>
+  </ul>
+</section>
+</div>
+
+<script>
+(function(){
+  const POOLS = [
+    [["duck","o-awning",22],["duck","o-sign",18],["jump","o-board",20],["dodge","o-skip",10]],
+    [["dodge","o-car",22],["dodge","o-bus",8],["dodge","o-barrier",15],["jump","o-bump",20],["duck","o-sign",5]],
+    [["jump","o-hurdle",25],["jump","o-puddle",20],["duck","o-branch",15],["dodge","o-skip",10]]
+  ];
+  const STAGES = [{n:"Warm-up",dens:.45},{n:"Jog",dens:.58},{n:"Run",dens:.68},{n:"Sprint",dens:.76}];
+  const ROWS = 14, W = 300, H = 560, LW = 100, RH = H/ROWS;
+  function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+  function pick(rng,pool){const tot=pool.reduce((s,p)=>s+p[2],0);let r=rng()*tot;for(const p of pool){if((r-=p[2])<0)return p}return pool[0]}
+  function generate(seed,stage){
+    const rng=mulberry(seed), d=STAGES[stage].dens, rows=[], fixes={r2:0,r3:0,r5:0,rest:0};
+    let lastSafe=1, streak={a:null,n:0}, sinceRest=0, restAt=8+Math.floor(rng()*5), busBlock=[0,0,0];
+    for(let i=0;i<ROWS;i++){
+      if(i<2){rows.push([null,null,null]);continue}
+      if(sinceRest>=restAt){rows.push([null,null,null]);sinceRest=0;restAt=8+Math.floor(rng()*5);fixes.rest++;continue}
+      let row=[0,1,2].map(l=>{
+        if(busBlock[l]>0){busBlock[l]--;return {a:"dodge",g:"o-bus",cont:true}}
+        if(rng()>=d)return null;
+        const p=pick(rng,POOLS[l]);return {a:p[0],g:p[1]};
+      });
+      row.forEach((o,l)=>{if(o&&o.g==="o-bus"&&!o.cont){if(busBlock.some((b,k)=>k!==l&&b>0)){row[l]={a:"dodge",g:"o-car"}}else busBlock[l]=1}});
+      if(row.every(o=>o&&o.a==="dodge")){const k=Math.floor(rng()*3);if(!row[k].cont){row[k]=null}else{row[(k+1)%3]=null}fixes.r2++}
+      const acts=row.filter(o=>o&&o.a!=="dodge").map(o=>o.a);
+      if(acts.length&&acts.every(a=>a===streak.a)&&streak.n>=3){row=row.map(o=>(o&&o.a===streak.a)?null:o);fixes.r5++}
+      const safe=[0,1,2].filter(l=>!row[l]||row[l].a!=="dodge");
+      if(!safe.some(l=>Math.abs(l-lastSafe)<=1)){const t=lastSafe===0?1:lastSafe===2?1:lastSafe;row[t]=null;safe.push(t);fixes.r3++}
+      const reach=safe.filter(l=>Math.abs(l-lastSafe)<=1);
+      reach.sort((a,b)=>{const ea=row[a]?1:0,eb=row[b]?1:0;return ea-eb||Math.abs(a-lastSafe)-Math.abs(b-lastSafe)});
+      const route=reach[0]; row.route=route; lastSafe=route;
+      const ra=row[route]?row[route].a:null;
+      if(ra){streak=streak.a===ra?{a:ra,n:streak.n+1}:{a:ra,n:1}}
+      rows.push(row); sinceRest++;
+    }
+    return {rows,fixes};
+  }
+  const COL={jump:"var(--hazard)",duck:"var(--accent)",dodge:"var(--bad)"};
+  function render(seed,stage){
+    const {rows,fixes}=generate(seed,stage);
+    let s=`<rect width="${W}" height="${H}" rx="8" fill="var(--road)"/>`;
+    s+=`<line x1="${LW}" y1="0" x2="${LW}" y2="${H}" stroke="var(--lane)" stroke-width="2" stroke-dasharray="10 10"/><line x1="${LW*2}" y1="0" x2="${LW*2}" y2="${H}" stroke="var(--lane)" stroke-width="2" stroke-dasharray="10 10"/>`;
+    const pts=[];
+    rows.forEach((row,i)=>{
+      const y=H-(i+1)*RH; // row 0 at bottom (nearest)
+      row.forEach((o,l)=>{
+        if(!o)return;
+        const x=l*LW;
+        s+=`<rect x="${x+8}" y="${y+3}" width="${LW-16}" height="${RH-6}" rx="5" fill="${COL[o.a]}" opacity=".22"/>`;
+        s+=`<use href="#${o.g}" x="${x+22}" y="${y+2}" width="56" height="${RH-4}"/>`;
+      });
+      const route=row.route!==undefined?row.route:(pts.length?pts[pts.length-1][2]:1);
+      pts.push([route*LW+LW/2,y+RH/2,route]);
+    });
+    s+=`<polyline points="${pts.map(p=>p[0]+","+p[1]).join(" ")}" fill="none" stroke="var(--coin)" stroke-width="3" stroke-dasharray="2 7" stroke-linecap="round"/>`;
+    s+=`<circle cx="${LW*1.5}" cy="${H-RH/2}" r="11" fill="var(--runner-top)" stroke="var(--surface)" stroke-width="3"/>`;
+    s+=`<text x="${W/2}" y="16" text-anchor="middle" font-size="11" fill="var(--lane)">far</text>`;
+    document.getElementById("genSvg").innerHTML=s;
+    document.getElementById("seedOut").textContent="seed "+seed;
+    const log=[];
+    log.push(`<li>${fixes.r2} row${fixes.r2===1?"":"s"} had every lane blocked; one lane was cleared (R2).</li>`);
+    log.push(`<li>${fixes.r3} safe lane${fixes.r3===1?" was":"s were"} moved within reach (R3).</li>`);
+    log.push(`<li>${fixes.r5} action streak${fixes.r5===1?" was":"s were"} broken up (R5).</li>`);
+    log.push(`<li>${fixes.rest} rest row${fixes.rest===1?"":"s"} inserted (R6).</li>`);
+    document.getElementById("genLog").innerHTML=log.join("");
+  }
+  let seed=20261128, stage=1;
+  const st=document.getElementById("stage"), sn=document.getElementById("stageName");
+  st.addEventListener("input",()=>{stage=+st.value;sn.textContent=STAGES[stage].n;render(seed,stage)});
+  document.getElementById("reroll").addEventListener("click",()=>{seed=Math.floor(Math.random()*1e8);render(seed,stage)});
+  document.getElementById("daily").addEventListener("click",()=>{const d=new Date();seed=d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate();render(seed,stage)});
+  render(seed,stage);
+})();
+</script>

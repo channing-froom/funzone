@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { createRng } from "../../platform/rng";
 import { KINDS, type Kind, laneX } from "./config";
 import type { Runner } from "./Runner";
+import { VrmRunner } from "./art/VrmRunner";
+import { runnerPose } from "./art/runnerPose";
 
 const COL = {
   sky: 0xbfdceb,
@@ -127,6 +129,8 @@ export class World {
   private armL: THREE.Object3D;
   private armR: THREE.Object3D;
   private shadow: THREE.Mesh;
+  private model: VrmRunner | null = null;
+  private duckAmount = 0;
   private shake = 0;
   private dummy = new THREE.Object3D();
 
@@ -213,6 +217,16 @@ export class World {
 
     this.camera.position.set(0, 3.2, 6);
     this.camera.lookAt(0, 1, -10);
+
+    // A modelled character replaces the built-in runner when its file is present.
+    VrmRunner.tryLoad(`${import.meta.env.BASE_URL}characters/runner.vrm`)
+      .then((model) => {
+        if (!model) return;
+        this.model = model;
+        this.bodyGroup.visible = false;
+        this.runnerGroup.add(model.object);
+      })
+      .catch((err) => console.warn("[runner] could not load characters/runner.vrm, using the built-in runner", err));
   }
 
   resize(w: number, h: number): void {
@@ -296,6 +310,10 @@ export class World {
     const targetScale = runner.ducking ? 0.5 : 1;
     this.bodyGroup.scale.y += (targetScale - this.bodyGroup.scale.y) * Math.min(dt * 20, 1);
     this.bodyGroup.rotation.x = runner.ducking ? -0.35 : 0;
+    if (this.model) {
+      this.duckAmount += ((runner.ducking ? 1 : 0) - this.duckAmount) * Math.min(dt * 14, 1);
+      this.model.update(dt, runnerPose({ runPhase: runner.runPhase, airborne, duck: this.duckAmount }));
+    }
     g.visible = runner.ghost > 0 ? Math.floor(time * 12) % 2 === 0 : true;
 
     // camera: follow 30% of lane offset, small shake on hits

@@ -1,7 +1,35 @@
 import * as THREE from "three";
 import { createRng } from "../../platform/rng";
-import { KINDS, type Kind, laneX } from "./config";
+import { CFG, KINDS, type Kind, laneX } from "./config";
 import type { Runner } from "./Runner";
+import { VrmRunner } from "./art/VrmRunner";
+import { runnerPose } from "./art/runnerPose";
+import { RUNNERS, buildRunner, poseRunner } from "./art/runnerModel";
+
+/** The model is authored about 1.95 m tall; this brings it to the runner's hit height. */
+const RUNNER_SCALE = 0.92;
+/** Lane-change speed (m/s) at which the dodge turn is fully side-on. */
+const DODGE_FULL_SPEED = Math.abs(laneX(1) - laneX(0)) * 5;
+
+type RunnerId = keyof typeof RUNNERS;
+const RUNNER_KEY = "funzone-runner";
+
+/** `?runner=kip` or `?runner=juno` picks the character and is remembered for next time. */
+function pickRunner(): RunnerId {
+  const valid = (v: string | null): v is RunnerId => v !== null && v in RUNNERS;
+  try {
+    const asked = new URLSearchParams(location.search).get("runner");
+    if (valid(asked)) {
+      localStorage.setItem(RUNNER_KEY, asked);
+      return asked;
+    }
+    const saved = localStorage.getItem(RUNNER_KEY);
+    if (valid(saved)) return saved;
+  } catch {
+    // storage can be blocked; fall through to the default
+  }
+  return "kip";
+}
 
 const COL = {
   sky: 0xbfdceb,
@@ -121,12 +149,13 @@ export class World {
   private buildings: { mesh: THREE.Mesh; d: number }[] = [];
   private buildingSpan = 0;
   private runnerGroup = new THREE.Group();
-  private bodyGroup = new THREE.Group();
-  private legL: THREE.Object3D;
-  private legR: THREE.Object3D;
-  private armL: THREE.Object3D;
-  private armR: THREE.Object3D;
+  private rig: ReturnType<typeof buildRunner>;
+  private airAmount = 0;
+  private dodgeAmount = 0;
+  private lastX = 0;
   private shadow: THREE.Mesh;
+  private model: VrmRunner | null = null;
+  private slideAmount = 0;
   private shake = 0;
   private dummy = new THREE.Object3D();
 
@@ -187,25 +216,11 @@ export class World {
     }
     this.buildingSpan = Math.max(d, dt);
 
-    // runner
-    const r = this.bodyGroup;
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.5, 4, 8), M.shirt);
-    torso.position.y = 1.15;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), M.skin);
-    head.position.y = 1.65;
-    const limb = (len: number, w: number, m: THREE.Material, x: number, y: number) => {
-      const pivot = new THREE.Group();
-      pivot.position.set(x, y, 0);
-      const l = box(w, len, w, m, 0, -len / 2);
-      pivot.add(l);
-      return pivot;
-    };
-    this.legL = limb(0.75, 0.18, M.skin, -0.14, 0.8);
-    this.legR = limb(0.75, 0.18, M.skin, 0.14, 0.8);
-    this.armL = limb(0.6, 0.13, M.skin, -0.36, 1.4);
-    this.armR = limb(0.6, 0.13, M.skin, 0.36, 1.4);
-    r.add(torso, head, this.legL, this.legR, this.armL, this.armR);
-    this.runnerGroup.add(r);
+    // runner: Kip or Juno, facing down the street
+    this.rig = buildRunner(RUNNERS[pickRunner()]);
+    this.rig.root.rotation.y = Math.PI;
+    this.rig.root.scale.setScalar(RUNNER_SCALE);
+    this.runnerGroup.add(this.rig.root);
     this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.45, 16), new THREE.MeshBasicMaterial({ color: COL.shadow, transparent: true, opacity: 0.25 }));
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.position.y = 0.02;
@@ -213,6 +228,16 @@ export class World {
 
     this.camera.position.set(0, 3.2, 6);
     this.camera.lookAt(0, 1, -10);
+
+    // A modelled character replaces the built-in runner when its file is present.
+    VrmRunner.tryLoad(`${import.meta.env.BASE_URL}characters/runner.vrm`)
+      .then((model) => {
+        if (!model) return;
+        this.model = model;
+        this.rig.root.visible = false;
+        this.runnerGroup.add(model.object);
+      })
+      .catch((err) => console.warn("[runner] could not load characters/runner.vrm, using the built-in runner", err));
   }
 
   resize(w: number, h: number): void {
@@ -288,14 +313,28 @@ export class World {
     this.shadow.position.x = runner.x;
     this.shadow.scale.setScalar(1 / (1 + runner.y * 0.6));
     const airborne = runner.y > 0.01;
-    const swing = airborne ? 0.6 : Math.sin(runner.runPhase) * 0.9;
-    this.legL.rotation.x = airborne ? -0.9 : swing;
-    this.legR.rotation.x = airborne ? 0.4 : -swing;
-    this.armL.rotation.x = -swing * 0.8;
-    this.armR.rotation.x = swing * 0.8;
-    const targetScale = runner.ducking ? 0.5 : 1;
-    this.bodyGroup.scale.y += (targetScale - this.bodyGroup.scale.y) * Math.min(dt * 20, 1);
-    this.bodyGroup.rotation.x = runner.ducking ? -0.35 : 0;
+    const ease = (rate: number) => Math.min(dt * rate, 1);
+    this.slideAmount += ((runner.ducking ? 1 : 0) - this.slideAmount) * ease(14);
+    this.airAmount += ((airborne ? 1 : 0) - this.airAmount) * ease(18);
+    // lane-change speed, as a share of the fastest the lane spring moves
+    const vx = dt > 0 ? (runner.x - this.lastX) / dt : 0;
+    this.lastX = runner.x;
+    const dodge = THREE.MathUtils.clamp(vx / DODGE_FULL_SPEED, -1, 1);
+    this.dodgeAmount += (dodge - this.dodgeAmount) * ease(22);
+    if (this.rig.root.visible) {
+      poseRunner(this.rig, {
+        runPhase: runner.runPhase,
+        air: this.airAmount,
+        lift: THREE.MathUtils.clamp(runner.vy / CFG.jumpVel, -1, 1),
+        slide: this.slideAmount,
+        // the model faces away from the camera, so its left hand is on the world's right
+        dodge: -this.dodgeAmount,
+        time,
+      });
+    }
+    if (this.model) {
+      this.model.update(dt, runnerPose({ runPhase: runner.runPhase, airborne, slide: this.slideAmount }));
+    }
     g.visible = runner.ghost > 0 ? Math.floor(time * 12) % 2 === 0 : true;
 
     // camera: follow 30% of lane offset, small shake on hits

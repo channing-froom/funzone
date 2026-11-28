@@ -293,15 +293,50 @@ const PROP = {
 };
 
 
-/** A shopfront block: pastel body, window grid facing the street, a shaded canopy strip. */
-function building(w, h, d, col) {
+/**
+ * A shopfront block: pastel body, framed windows (some lit, some dark) with sills, a shop
+ * window and door at street level under a sign band, a cornice, and rooftop clutter.
+ * `seed` varies the details so neighbouring blocks don't repeat.
+ */
+function building(w, h, d, col, seed = 1) {
   const g = G();
+  let a = (seed * 2654435761) >>> 0;
+  const rnd = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const face = w / 2;
   g.add(M(rbox(w, h, d, 0.12, 2), col, { p: [0, h / 2, 0] }));
-  const win = new THREE.BoxGeometry(0.06, 0.8, 0.6);
-  for (let y = 3.3; y < h - 0.7; y += 1.5) for (let z = -d / 2 + 0.8; z < d / 2 - 0.5; z += 1.15) g.add(M(win, "#E8F1F8", { p: [w / 2 + 0.01, y, z], outline: false }));
-  g.add(M(rbox(0.5, 0.12, d * 0.86, 0.04, 2), shade(col, -0.16), { p: [w / 2 + 0.2, 2.5, 0] }));
-  g.add(M(new THREE.BoxGeometry(0.06, 1.7, d * 0.7), shade(col, -0.3), { p: [w / 2 + 0.01, 1.0, 0], outline: false }));
+  // upper floors: frame, glass (light or dark), sill
+  const frame = new THREE.BoxGeometry(0.05, 0.98, 0.76), glass = new THREE.BoxGeometry(0.06, 0.8, 0.6), sill = new THREE.BoxGeometry(0.16, 0.06, 0.82);
+  const frameCol = shade(col, -0.22), sillCol = shade(col, 0.12);
+  const tall = rnd() < 0.4;
+  for (let y = 3.6; y < h - 0.9; y += 1.6) for (let z = -d / 2 + 0.85; z < d / 2 - 0.55; z += 1.2) {
+    g.add(M(frame, frameCol, { p: [face + 0.005, y, z], outline: false, s: [1, tall ? 1.15 : 1, 1] }));
+    g.add(M(glass, rnd() < 0.3 ? "#5D6E86" : "#E3EEF6", { p: [face + 0.02, y, z], outline: false, s: [1, tall ? 1.15 : 1, 1] }));
+    g.add(M(sill, sillCol, { p: [face + 0.06, y - (tall ? 0.52 : 0.46), z], outline: false }));
+    if (rnd() < 0.12) g.add(M(rbox(0.3, 0.16, 0.7, 0.04), "#C7745A", { p: [face + 0.18, y - 0.36, z] })); // window box
+  }
+  // ground floor: shop window, door, sign band, canopy
+  const shopCol = shade(col, -0.3);
+  g.add(M(new THREE.BoxGeometry(0.06, 1.7, d * 0.62), shopCol, { p: [face + 0.01, 1.05, -d * 0.12], outline: false }));
+  g.add(M(new THREE.BoxGeometry(0.07, 1.5, d * 0.58), "#CFE3EE", { p: [face + 0.02, 1.05, -d * 0.12], outline: false }));
+  g.add(M(new THREE.BoxGeometry(0.08, 0.06, d * 0.6), shopCol, { p: [face + 0.04, 1.05, -d * 0.12], outline: false }));
+  g.add(M(rbox(0.1, 2.1, 0.95, 0.03), shade(col, -0.38), { p: [face + 0.03, 1.05, d * 0.32] }));
+  g.add(M(sph(0.035, 8, 6), "#E6E2D8", { p: [face + 0.1, 1.05, d * 0.32 - 0.32], outline: false }));
+  const signW = d * (0.45 + rnd() * 0.25);
+  g.add(M(rbox(0.12, 0.42, signW, 0.04), "#F5F3EE", { p: [face + 0.08, 2.18, -d * 0.1] }));
+  const letters = 3 + Math.floor(rnd() * 4);
+  for (let i = 0; i < letters; i++) g.add(M(new THREE.BoxGeometry(0.03, 0.2, 0.16), "#2F3846", { p: [face + 0.15, 2.18, -d * 0.1 - signW / 2 + (i + 0.75) * (signW / (letters + 0.5))], outline: false }));
+  g.add(M(rbox(0.5, 0.12, d * 0.86, 0.04, 2), shade(col, -0.16), { p: [face + 0.2, 2.62, 0] }));
+  // cornice and roof clutter
   g.add(M(rbox(w + 0.16, 0.18, d + 0.16, 0.05, 2), shade(col, 0.06), { p: [0, h, 0] }));
+  g.add(M(rbox(0.22, 0.12, d + 0.1, 0.03, 2), shade(col, 0.1), { p: [face + 0.06, h - 0.55, 0], outline: false }));
+  if (rnd() < 0.6) g.add(M(rbox(0.9, 0.6, 1.1, 0.06), "#9AA5B4", { p: [-w * 0.1, h + 0.38, (rnd() - 0.5) * d * 0.5] }));
+  if (rnd() < 0.35) {
+    const t = G(); t.position.set(-w * 0.25, h + 0.1, (rnd() - 0.5) * d * 0.4); g.add(t);
+    for (const [x, z] of [[-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]]) t.add(M(cyl(0.04, 0.04, 0.9, 6), "#6A4226", { p: [x, 0.45, z] }));
+    t.add(M(cyl(0.6, 0.6, 1.1, 16), "#8B5A33", { p: [0, 1.4, 0] }));
+    t.add(M(cone(0.66, 0.4, 16), "#6A4226", { p: [0, 2.15, 0] }));
+  }
+  if (rnd() < 0.5) g.add(M(cyl(0.05, 0.05, 1.2, 6), "#7A8596", { p: [w * 0.2, h + 0.6, d * 0.3] }));
   return g;
 }
 
@@ -316,6 +351,18 @@ function make(kind) {
   if (!baked.has(kind)) baked.set(kind, bake(PROP[kind]()));
   return instance(baked.get(kind));
 }
-const makeBuilding = (w, h, d, colourIndex) => bake(building(w, h, d, BUILDING_COLOURS[colourIndex % BUILDING_COLOURS.length]));
+const makeBuilding = (w, h, d, colourIndex, seed = 1) => bake(building(w, h, d, BUILDING_COLOURS[colourIndex % BUILDING_COLOURS.length], seed));
 
-export { make, makeBuilding, TREES, LOW, OBSTACLES, BUILDING_COLOURS };
+/** Road furniture that sits flat on the tarmac: a manhole cover and a zebra crossing. */
+function roadDecal(kind, width) {
+  const g = G();
+  if (kind === "manhole") {
+    g.add(M(cyl(0.38, 0.38, 0.02, 20), "#4A525E", { p: [0, 0.012, 0], outline: false }));
+    for (const r of [0.3, 0.18]) g.add(M(tor(r, 0.015, 24, 4), "#3B424D", { r: [PI / 2, 0, 0], p: [0, 0.024, 0], outline: false }));
+  } else {
+    for (let x = -width / 2 + 0.4; x < width / 2 - 0.2; x += 0.9) g.add(M(new THREE.BoxGeometry(0.5, 0.012, 2.6), "#E9E7E1", { p: [x, 0.012, 0], outline: false }));
+  }
+  return bake(g);
+}
+
+export { make, makeBuilding, roadDecal, TREES, LOW, OBSTACLES, BUILDING_COLOURS };

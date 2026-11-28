@@ -113,6 +113,8 @@ const scaleR = (rings, sx, sz = sx) => rings.map(([y, a, b, z = 0, x = 0]) => [y
 
 /* ---------------- baking ---------------- */
 const litMat = makeToon({ color: "#ffffff", vertexColors: true });
+/** A fresh vertex-coloured cel material (for a runner that needs its own, to flash or fade). */
+const makeLit = () => makeToon({ color: "#ffffff", vertexColors: true });
 
 /**
  * Collapse a built prop into a few meshes: one vertex-coloured body, one outline hull,
@@ -150,4 +152,4 @@ function bake(group) {
 /** A cheap copy of a baked prop that shares its geometry. */
 const instance = (baked) => baked.clone();
 
-export { THREE, PI, C, toon, basic, hullGeo, outlineMat, rbox, sph, cap, cyl, cone, tor, G, M, shade, loft, ringAt, surfOf, tuft, scaleR, mergeVertices, bake, instance, smoothRings };
+export { THREE, PI, C, makeLit, litMat, toon, basic, hullGeo, outlineMat, rbox, sph, cap, cyl, cone, tor, G, M, shade, loft, ringAt, surfOf, tuft, scaleR, mergeVertices, bake, instance, smoothRings };

@@ -26,18 +26,46 @@ export class StreetGenerator {
   private streak = 0;
   private sinceRest = 0;
   private restAt: number;
+  /** Rows in a row that each lane has held a dodge obstacle (warm-up keeps this to two). */
+  private dodgeRun = [0, 0, 0];
+  /** Scripted opening: one of each action, straight ahead of where the run starts. */
+  private script: { slots: Row["slots"]; route: LaneIdx }[];
   /** Stats for debugging and tests. */
-  readonly fixes = { allBlocked: 0, unreachable: 0, streak: 0, rest: 0 };
+  readonly fixes = { allBlocked: 0, unreachable: 0, streak: 0, rest: 0, carRun: 0 };
 
-  constructor(readonly seed: number) {
+  constructor(readonly seed: number, tutorial = true) {
     this.rng = createRng(seed);
     this.restAt = this.rng.range(8, 12);
+    this.script = tutorial
+      ? [
+          { slots: [null, "hurdle", null], route: 1 },
+          { slots: [null, "sign", null], route: 1 },
+          { slots: [null, "barrier", null], route: 2 },
+        ]
+      : [];
+  }
+
+  /** True while the scripted opening rows are still being handed out. */
+  get inTutorial(): boolean {
+    return this.script.length > 0;
   }
 
   /** @param t estimated run time (s) at which the runner will reach this row */
   next(t: number): Row {
     const d = difficultyAt(t);
     const rng = this.rng;
+
+    // the opening teaches the three colours one at a time, with plenty of room
+    const scripted = this.script.shift();
+    if (scripted) {
+      const act = actionOf(scripted.slots[scripted.route]);
+      const gap = Math.max(CFG.rowLen, d.speed * d.reaction) * 2;
+      this.streak = act ? 1 : 0;
+      this.lastRouteAction = act;
+      this.lastRoute = scripted.route;
+      this.dodgeRun = scripted.slots.map((k, l) => (actionOf(k) === "dodge" ? this.dodgeRun[l] + 1 : 0));
+      return { slots: [...scripted.slots] as Row["slots"], route: scripted.route, gap, rest: false };
+    }
 
     // R6 · breather rows
     if (this.sinceRest >= this.restAt) {
@@ -64,6 +92,17 @@ export class StreetGenerator {
       const filled = [0, 1, 2].filter((l) => slots[l]);
       const keep = filled[rng.int(filled.length)];
       for (const l of filled) if (l !== keep) slots[l] = null;
+    }
+
+    // warm-up: no lane gets more than two dodge obstacles in a row (no column of cars)
+    if (d.singleLane) {
+      for (const l of [0, 1, 2] as LaneIdx[]) {
+        if (actionOf(slots[l]) === "dodge" && this.dodgeRun[l] >= 2) {
+          const calmer = POOLS[l].filter(([k]) => KINDS[k].action !== "dodge");
+          slots[l] = rng.pickWeighted(calmer);
+          this.fixes.carRun++;
+        }
+      }
     }
 
     // R2 · never block all three lanes
@@ -110,6 +149,7 @@ export class StreetGenerator {
       this.lastRouteAction = null;
     }
     this.lastRoute = route;
+    this.dodgeRun = slots.map((k, l) => (actionOf(k) === "dodge" ? this.dodgeRun[l] + 1 : 0));
     this.sinceRest++;
     return { slots, route, gap, rest: false };
   }

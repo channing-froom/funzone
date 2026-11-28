@@ -16,6 +16,12 @@ export class Runner {
   runPhase = 0;
   /** Seconds into a knock-down (0 = on your feet). */
   fall = 0;
+  /** Set for one step when the runner touches down after a jump (read and cleared by the game). */
+  landed = false;
+  /** Set for one step when a jump leaves the ground. */
+  tookOff = false;
+  /** Set for one step on each footfall of the run cycle. */
+  stepped = false;
 
   get falling(): boolean {
     return this.fall > 0;
@@ -72,11 +78,13 @@ export class Runner {
       if (this.grounded && !this.ducking) {
         this.vy = CFG.jumpVel;
         this.jumpBuffer = 0;
+        this.tookOff = true;
       }
     }
     this.vy -= CFG.gravity * dt;
     this.y += this.vy * dt;
     if (this.y < 0) {
+      if (this.vy < -2) this.landed = true;
       this.y = 0;
       this.vy = 0;
     }
@@ -96,7 +104,9 @@ export class Runner {
     } else if (this.ghost > 0) {
       this.ghost -= dt;
     }
+    const before = Math.floor(this.runPhase / Math.PI);
     this.runPhase += dt * speed * 1.4;
+    if (Math.floor(this.runPhase / Math.PI) !== before && this.y <= 0 && !this.falling && !this.ducking) this.stepped = true;
   }
 
   reset(): void {
@@ -105,5 +115,6 @@ export class Runner {
     this.ducking = this.duckHeld = false;
     this.ghost = 0;
     this.fall = 0;
+    this.landed = this.tookOff = this.stepped = false;
   }
 }

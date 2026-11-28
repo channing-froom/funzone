@@ -8,11 +8,27 @@ import { MotionEngine } from "../platform/motion/MotionEngine";
 import { TH } from "../platform/motion/thresholds";
 import { MediaPipeProvider } from "../platform/pose/MediaPipeProvider";
 import { StreetRunnerGame } from "../games/street-runner/Game";
-import { blip, unlockAudio } from "./sound";
+import { ACTION_TIP, KINDS, type Action, type Kind } from "../games/street-runner/config";
+import { RUNNER_IDS, type RunnerId } from "../games/street-runner/World";
+import { createRng } from "../platform/rng";
+import { blip, isMuted, music, setMuted, sfx, unlockAudio } from "./sound";
 import { loadBest, saveBest } from "./storage";
 
 type State = "start" | "loading" | "calibrate" | "ready" | "countdown" | "playing" | "paused" | "over";
 const STEP = 1 / 120;
+/** A short freeze on impact makes hits land. */
+const HIT_STOP_MS = 75;
+
+const KIND_NAME: Record<Kind, string> = {
+  hurdle: "a hurdle", puddle: "a puddle", bump: "a speed bump", board: "a sign board",
+  awning: "an awning", sign: "a hanging sign", branch: "a branch",
+  car: "a car", barrier: "a barrier", skip: "a skip", crates: "a stack of crates",
+};
+const HINT: Record<Action, { text: string; glyph: string }> = {
+  jump: { text: "JUMP!", glyph: "↑" },
+  duck: { text: "SLIDE!", glyph: "↓" },
+  dodge: { text: "STEP ASIDE!", glyph: "⇆" },
+};
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -37,15 +53,26 @@ export class App {
   private preview = $<HTMLCanvasElement>("preview").getContext("2d")!;
   private calibCtx = $<HTMLCanvasElement>("calibCanvas").getContext("2d")!;
   private toastTimer = 0;
+  private freezeUntil = 0;
+  private lastCount = -1;
+  private shownLives = 3;
+  private speedCtx = $<HTMLCanvasElement>("speedLines").getContext("2d")!;
+  private fxRng = createRng(99);
+  private frameTimes: number[] = [];
+  private pixelRatio = Math.min(devicePixelRatio, 1.5);
+  private countUp: number | null = null;
+  /** `?hq` keeps full resolution (for screenshots and fast machines). */
+  private fixedQuality = new URLSearchParams(location.search).has("hq");
 
   constructor() {
     const canvas = $<HTMLCanvasElement>("scene");
     const mobile = matchMedia("(pointer: coarse)").matches;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    this.renderer.setPixelRatio(this.pixelRatio);
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     this.game = new StreetRunnerGame(this.renderer);
-    this.game.onHit = () => { blip(110, 0.25, "sawtooth", 0.08); navigator.vibrate?.(120); };
-    this.game.onCoin = () => blip(1320, 0.05, "square", 0.03);
+    this.bindGameEvents();
     this.debug = new DebugOverlay(this.engine, this.bus, this.camera.video, () => this.pose.delegate);
     document.body.appendChild(this.camera.video);
 
@@ -86,13 +113,108 @@ export class App {
     on("btnSame", () => this.countdown(false));
     on("btnMenu", () => this.toMenu());
     on("pauseBtn", () => this.pause());
+    on("muteBtn", () => this.toggleMute());
+    on("muteStart", () => this.toggleMute());
+    document.querySelectorAll<HTMLButtonElement>("[data-runner]").forEach((b) =>
+      b.addEventListener("click", () => {
+        unlockAudio();
+        sfx.click();
+        this.game.world.setRunner(b.dataset.runner as RunnerId);
+        this.syncPickers();
+      }),
+    );
+    this.syncPickers();
     $<HTMLInputElement>("noFeet").addEventListener("change", (e) => {
       this.engine.calibrator.allowNoFeet = (e.target as HTMLInputElement).checked;
     });
   }
 
+  private syncPickers(): void {
+    const id = this.game.world.runnerId;
+    for (const r of RUNNER_IDS) document.querySelector(`[data-runner="${r}"]`)?.setAttribute("aria-checked", String(r === id));
+    const m = isMuted();
+    $("muteStart").textContent = m ? "Sound off" : "Sound on";
+    $("muteBtn").textContent = m ? "×" : "♪";
+    $("muteBtn").setAttribute("aria-pressed", String(m));
+  }
+
+  private toggleMute(): void {
+    setMuted(!isMuted());
+    this.syncPickers();
+  }
+
+  /** Sound, screen effects and HUD reactions to what happens in the run. */
+  private bindGameEvents(): void {
+    const g = this.game;
+    g.onHit = () => {
+      sfx.hit();
+      navigator.vibrate?.(120);
+      this.freezeUntil = performance.now() + HIT_STOP_MS;
+      const v = $("vignette");
+      v.classList.remove("on");
+      void v.offsetWidth;
+      v.classList.add("on");
+    };
+    g.onCoin = (e) => {
+      sfx.coin(e.combo);
+      if (e.screen) this.flyCoin(e.screen);
+    };
+    g.onLifeUp = () => { sfx.lifeUp(); this.toast("Extra life!", 1400); };
+    g.onJump = () => sfx.jump();
+    g.onLand = () => sfx.land();
+    g.onStep = () => sfx.step();
+    g.onLaneChange = () => sfx.whoosh();
+    g.onStage = (stage, i) => {
+      sfx.stage();
+      music.level = Math.min(3, i);
+      const b = $("banner");
+      b.hidden = true;
+      void b.offsetWidth;
+      b.textContent = stage.toUpperCase();
+      b.hidden = false;
+      window.setTimeout(() => (b.hidden = true), 1650);
+    };
+    g.onHint = (a) => {
+      sfx.hint();
+      const h = $("hint");
+      h.className = `hint ${a}`;
+      $("hintText").textContent = HINT[a].text;
+      $("hintIcon").textContent = HINT[a].glyph;
+      h.hidden = true;
+      void h.offsetWidth;
+      h.hidden = false;
+      window.setTimeout(() => (h.hidden = true), 1850);
+    };
+  }
+
+  /** A coin flies from where it was picked up to the HUD counter. */
+  private flyCoin(from: { x: number; y: number }): void {
+    const target = $("hudCoins").getBoundingClientRect();
+    const el = document.createElement("i");
+    el.className = "fly-coin";
+    el.style.left = `${from.x}px`;
+    el.style.top = `${from.y}px`;
+    $("flyLayer").appendChild(el);
+    requestAnimationFrame(() => {
+      el.style.transform = `translate(${target.left + target.width / 2 - from.x}px, ${target.top + target.height / 2 - from.y}px) scale(0.7)`;
+      el.style.opacity = "0.4";
+    });
+    window.setTimeout(() => {
+      el.remove();
+      const st = $("hudCoinStat");
+      st.classList.remove("bump");
+      void st.offsetWidth;
+      st.classList.add("bump");
+    }, 450);
+  }
+
   private show(s: State): void {
     this.state = s;
+    const w = this.game.world;
+    if (s === "start" || s === "ready" || s === "calibrate" || s === "loading") w.setMode("menu");
+    else if (s === "countdown") w.setMode("countdown");
+    else if (s === "playing") w.setMode("play");
+    else if (s === "over") w.setMode("over");
     const map: Record<string, State[]> = {
       sStart: ["start"], sLoading: ["loading"], sCalib: ["calibrate"], sReady: ["ready"],
       sCount: ["countdown"], sPause: ["paused"], sOver: ["over"],
@@ -103,9 +225,11 @@ export class App {
     $<HTMLCanvasElement>("preview").hidden = !this.useCamera;
     $<HTMLButtonElement>("btnRecal").hidden = !this.useCamera;
     $<HTMLButtonElement>("btnPauseRecal").hidden = !this.useCamera;
+    $("readyCam").hidden = !this.useCamera;
+    $("readyKeys").hidden = this.useCamera;
     $("readyMsg").textContent = this.useCamera
       ? "Raise both hands above your head and hold to start."
-      : "Keys: ← → to change lane, ↑ or Space to jump, ↓ to duck, Enter to start/pause. Phone: swipe, and tap with two fingers to start/pause.";
+      : "On a phone: swipe to move, jump and slide; tap with two fingers to start or pause.";
   }
 
   private toast(msg: string, ms = 1800): void {
@@ -154,7 +278,11 @@ export class App {
   private countdown(newSeed = true): void {
     const seed = newSeed || !this.game.seed ? Math.floor(Math.random() * 1e9) : this.game.seed;
     this.game.start(seed);
+    this.game.world.resetRun();
     this.game.running = false;
+    this.shownLives = this.game.lives;
+    this.lastCount = -1;
+    music.level = 0;
     this.keys.resetLane();
     this.engine.detectors?.resetLane();
     this.countEnd = performance.now() + 3000;
@@ -165,6 +293,7 @@ export class App {
   private pause(msg = "Raise both hands to carry on."): void {
     if (this.state !== "playing") return;
     this.game.running = false;
+    music.duck(true);
     $("pauseMsg").textContent = msg;
     this.show("paused");
   }
@@ -172,11 +301,13 @@ export class App {
   private resume(): void {
     if (this.state !== "paused") return;
     this.countEnd = performance.now() + 2000;
+    this.lastCount = -1;
     this.show("countdown");
   }
 
   private toMenu(): void {
     this.game.running = false;
+    music.stop();
     this.camera.stop();
     this.pose.dispose();
     this.pose = new MediaPipeProvider(1);
@@ -190,17 +321,39 @@ export class App {
 
   private gameOver(): void {
     const s = this.game.stats();
-    $("rDist").textContent = `${s.distance} m`;
-    $("rCoins").textContent = String(s.coins);
-    $("rScore").textContent = String(s.score);
-    if (s.score > this.best) {
+    const isBest = s.score > this.best;
+    if (isBest) {
       this.best = s.score;
       saveBest(s.score);
-      $("rBest").textContent = "New best score!";
-    } else {
-      $("rBest").textContent = `Best: ${this.best}`;
     }
-    blip(220, 0.4, "triangle", 0.08);
+    const rb = $("rBest");
+    rb.textContent = "";
+    rb.className = "note";
+    const hit = this.game.lastHit;
+    $("rTip").textContent = hit ? `Hit ${KIND_NAME[hit]}. ${ACTION_TIP[KINDS[hit].action]}.` : "";
+    // count the results up
+    const t0 = performance.now(), dur = 900;
+    const fields: [string, number, string][] = [["rDist", s.distance, " m"], ["rCoins", s.coins, ""], ["rScore", s.score, ""]];
+    if (this.countUp !== null) cancelAnimationFrame(this.countUp);
+    const tick = () => {
+      const k = Math.min(1, (performance.now() - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      for (const [id, v, unit] of fields) {
+        $(id).textContent = `${Math.round(v * e).toLocaleString()}${unit}`;
+        $(id).classList.toggle("counting", k < 1);
+      }
+      if (k < 1) this.countUp = requestAnimationFrame(tick);
+      else {
+        this.countUp = null;
+        if (isBest && s.score > 0) {
+          rb.textContent = "New best score!";
+          rb.className = "note new";
+          sfx.newBest();
+        } else rb.textContent = `Best: ${this.best}`;
+      }
+    };
+    tick();
+    music.stop();
+    sfx.gameOver();
     this.show("over");
   }
 
@@ -232,7 +385,7 @@ export class App {
     }
     if (this.state === "playing" || this.state === "countdown") {
       this.game.onMotion(e);
-      if (e.type === "jump" && this.state === "playing") blip(660, 0.06, "square", 0.03);
+      if (e.type === "duckStart" && this.state === "playing") sfx.slide();
     }
   }
 
@@ -251,7 +404,9 @@ export class App {
     this.updateScreens(now);
 
     if (this.state === "playing") {
-      this.acc += dt;
+      this.trackPerformance(dt);
+      if (now < this.freezeUntil) this.acc = 0;
+      else this.acc += dt;
       while (this.acc >= STEP) {
         this.game.update(STEP);
         this.acc -= STEP;
@@ -264,8 +419,9 @@ export class App {
     } else {
       this.acc = 0;
     }
-    this.game.render(dt);
+    this.game.render(now < this.freezeUntil ? 0 : dt);
     this.updateHud();
+    this.drawSpeedLines();
     this.debug.frame();
     this.debug.draw({ state: this.state, speed: this.game.speed.toFixed(1), seed: this.game.seed });
     requestAnimationFrame(this.frame);
@@ -288,9 +444,19 @@ export class App {
     }
     if (this.state === "countdown") {
       const left = Math.ceil((this.countEnd - now) / 1000);
-      $("countNum").textContent = left > 0 ? String(left) : "GO";
+      if (left !== this.lastCount) {
+        this.lastCount = left;
+        const el = $("countNum");
+        el.textContent = left > 0 ? String(left) : "GO";
+        el.classList.remove("pop");
+        void el.offsetWidth;
+        el.classList.add("pop");
+        sfx.beep(left <= 0);
+      }
       if (now >= this.countEnd) {
         this.game.running = true;
+        music.start();
+        music.duck(false);
         this.show("playing");
       }
     }
@@ -301,8 +467,14 @@ export class App {
     const s = this.game.stats();
     $("hudDist").textContent = `${s.distance.toLocaleString()} m`;
     $("hudCoins").textContent = String(s.coins);
+    $("hudScore").textContent = s.score.toLocaleString();
     $("hudStage").textContent = s.stage;
-    $("hudLives").innerHTML = Array.from({ length: 3 }, (_, i) => `<i class="${i < s.lives ? "on" : ""}"></i>`).join("");
+    if (s.lives !== this.shownLives || !$("hudLives").children.length) {
+      const changed = s.lives < this.shownLives ? s.lives : s.lives > this.shownLives ? s.lives - 1 : -1;
+      const cls = s.lives < this.shownLives ? "lost" : "gain";
+      $("hudLives").innerHTML = Array.from({ length: 3 }, (_, i) => `<i class="${i < s.lives ? "on" : ""} ${i === changed ? cls : ""}"></i>`).join("");
+      this.shownLives = s.lives;
+    }
     const dots = $("laneDots").children;
     for (let i = 0; i < 3; i++) dots[i].classList.toggle("on", this.game.runner.lane === i - 1);
     if (this.useCamera) {
@@ -313,6 +485,45 @@ export class App {
       });
       const dot = $("trackDot");
       dot.className = `dot ${this.engine.body ? (this.engine.body.anklesVisible ? "good" : "warn") : "bad"}`;
+    }
+  }
+
+  /** White streaks at the screen edges once the run gets fast. */
+  private drawSpeedLines(): void {
+    const c = this.speedCtx, el = c.canvas;
+    const w = el.clientWidth, h = el.clientHeight;
+    if (el.width !== w || el.height !== h) { el.width = w; el.height = h; }
+    c.clearRect(0, 0, w, h);
+    if (this.state !== "playing" || this.game.runner.falling) return;
+    const k = Math.max(0, Math.min(1, (this.game.speed - 9) / 4));
+    if (k <= 0) return;
+    const cx = w / 2, cy = h * 0.42, rng = this.fxRng;
+    c.strokeStyle = `rgba(255,255,255,${0.35 * k})`;
+    c.lineCap = "round";
+    for (let i = 0; i < 18; i++) {
+      const a = rng.next() * Math.PI * 2;
+      const r0 = Math.max(w, h) * (0.42 + rng.next() * 0.2);
+      const len = (40 + rng.next() * 80) * k;
+      const dx = Math.cos(a), dy = Math.sin(a) * 0.75;
+      c.lineWidth = 1 + rng.next() * 2;
+      c.beginPath();
+      c.moveTo(cx + dx * r0, cy + dy * r0);
+      c.lineTo(cx + dx * (r0 + len), cy + dy * (r0 + len));
+      c.stroke();
+    }
+  }
+
+  /** Drop the render resolution a step at a time if frames run long (pose tracking shares the GPU). */
+  private trackPerformance(dt: number): void {
+    if (this.fixedQuality) return;
+    this.frameTimes.push(dt);
+    if (this.frameTimes.length < 90) return;
+    const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
+    this.frameTimes = [];
+    if (avg > 0.022 && this.pixelRatio > 0.75) {
+      this.pixelRatio = Math.max(0.75, this.pixelRatio - 0.25);
+      this.renderer.setPixelRatio(this.pixelRatio);
+      this.resize();
     }
   }
 }

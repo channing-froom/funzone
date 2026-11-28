@@ -64,6 +64,7 @@ export function bendMaterial(m: THREE.Material): void {
 /** Bend every material under an object (call once per newly built object). */
 export function bendTree(obj: THREE.Object3D): void {
   obj.traverse((o) => {
+    if (o.userData.noBend) return;
     const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
     if (!mat) return;
     (Array.isArray(mat) ? mat : [mat]).forEach(bendMaterial);

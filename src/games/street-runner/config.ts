@@ -65,4 +65,17 @@ export const CFG = {
   lives: 3,
   coinValue: 10,
   maxStreak: 3,
+  /** Collecting this many coins in one run gives back a lost life. */
+  coinsPerLife: 50,
+  /** Coins taken within this many seconds of each other count as a combo. */
+  comboS: 1.2,
+  /** Hints appear when an obstacle of a not-yet-seen colour is this close (m). */
+  hintAtM: 16,
+};
+
+/** What to tell the player when an obstacle of each action ends their run. */
+export const ACTION_TIP: Record<Action, string> = {
+  jump: "Jump over yellow",
+  duck: "Duck under teal",
+  dodge: "Step aside on red",
 };

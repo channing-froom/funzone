@@ -22,3 +22,13 @@ export function difficultyAt(t: number): Difficulty {
   const k = (t - 150) / 90;
   return { stage: "Sprint", speed: lerp(12, 14, k), reaction: lerp(0.75, 0.65, k), density: 0.76, singleLane: false };
 }
+
+/** Run time (s) at which each stage begins. */
+export const STAGE_STARTS = { "Warm-up": 0, Jog: 30, Run: 90, Sprint: 150 } as const;
+export const STAGES = ["Warm-up", "Jog", "Run", "Sprint"] as const;
+
+/** 0 = Warm-up … 3 = Sprint. */
+export const stageIndex = (t: number): number => STAGES.indexOf(difficultyAt(t).stage);
+
+/** Start of the stage the run is in: where the speed ramp drops back to after a hit. */
+export const stageStart = (t: number): number => STAGE_STARTS[difficultyAt(t).stage];

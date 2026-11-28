@@ -21,10 +21,12 @@ describe("runner model motions", () => {
     expect(rig.body.rotation.x).toBeGreaterThan(0);
   });
 
-  it("rolls about a quarter turn onto the hip in a full slide", () => {
+  it("slides square to the street, leaning back, so it never looks like the knock-down", () => {
     poseRunner(rig, { runPhase: 1, slide: 1 });
     expect(rig.body.rotation.z).toBeCloseTo(SLIDE_ROLL, 5);
-    expect(rig.body.rotation.x).toBeCloseTo(0, 5);
+    expect(Math.abs(rig.body.rotation.z)).toBeLessThan(0.3);
+    expect(rig.body.rotation.y).toBeCloseTo(0, 5);
+    expect(rig.hips.rotation.x).toBeLessThan(-0.5);
   });
 
   it("turns side-on toward the lane change, and not while sliding", () => {

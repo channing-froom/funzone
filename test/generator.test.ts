@@ -62,4 +62,27 @@ describe("StreetGenerator", () => {
     expect(counts[2].jump).toBeGreaterThan(counts[2].dodge);
   });
 
+  it("opens with one jump, one duck and one dodge, straight ahead", () => {
+    const gen = new StreetGenerator(5);
+    const acts = [0, 1, 2].map(() => {
+      const r = gen.next(0);
+      return actionOf(r.slots[1]);
+    });
+    expect(acts).toEqual(["jump", "duck", "dodge"]);
+    expect(gen.inTutorial).toBe(false);
+  });
+
+  it("never puts three dodge obstacles in a row in one lane during warm-up", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const gen = new StreetGenerator(seed);
+      const run = [0, 0, 0];
+      let t = 0;
+      while (t < 30) {
+        const r = gen.next(t);
+        r.slots.forEach((k, l) => (run[l] = actionOf(k) === "dodge" ? run[l] + 1 : 0));
+        expect(Math.max(...run)).toBeLessThanOrEqual(2);
+        t += r.gap / difficultyAt(t).speed;
+      }
+    }
+  });
 });

@@ -245,31 +245,28 @@ export function poseRunner(J, { runPhase, air = 0, lift = 0, slide = 0, dodge = 
 
   const d = clamp01(slide);
   if (d > 0) {
-    // feet-first slide flicked onto one hip: the body rolls about a quarter turn so the chest faces sideways,
-    // lead leg straight out, top knee bent, lower hand skimming the ground
-    const flick = d + Math.sin(d * PI) * 0.2;
-    const hy = mix(J.hips.position.y, 0.25, d);
+    // feet-first slide, square to the street so it never reads as a fall: lean back, lead leg
+    // straight out ahead, the other knee tucked under, front arm up for balance, the trailing
+    // hand skimming the ground beside the hip
+    const hy = mix(J.hips.position.y, 0.3, d);
     J.hips.position.y = hy; J.hips.rotation.y *= 1 - d;
-    mixX(J.hips, -0.95, d);
-    mixX(J.hp[0], -0.6, d); mixX(J.kn[0], 0.12, d); mixX(J.an[0], 0.35, d);
-    mixX(J.hp[1], -1.25, d); mixX(J.kn[1], 2.2, d); mixX(J.an[1], -0.25, d);
-    rot(J.spine, 0.45, -0.2, 0, d); rot(J.head, 0.4, 0.5, -0.45, d);
-    rot(J.sh[0], -0.5, 0, 0.9, d); mixX(J.el[0], -0.5, d);
-    rot(J.sh[1], 0.9, 0, -0.5, d); mixX(J.el[1], -0.9, d);
-    const roll = SLIDE_ROLL * flick;
-    J.body.rotation.set(mix(J.body.rotation.x, 0, d), 0, roll);
-    // keep the hip where it was while the body rolls round it, then settle it onto the ground
-    J.body.position.set(Math.sin(roll) * hy, 0, 0.25 * d);
-    J.body.position.y = mix(hy, 0.2, d) - Math.cos(roll) * hy;
+    mixX(J.hips, -0.85, d);
+    mixX(J.hp[0], -0.7, d); mixX(J.kn[0], 0.08, d); mixX(J.an[0], 0.3, d);
+    mixX(J.hp[1], -1.2, d); mixX(J.kn[1], 2.1, d); mixX(J.an[1], -0.2, d);
+    rot(J.spine, 0.5, 0, 0, d); rot(J.head, 0.35, 0, 0, d);
+    rot(J.sh[0], -0.9, 0, 0.3, d); mixX(J.el[0], -0.9, d);
+    rot(J.sh[1], 0.5, 0, -0.75, d); mixX(J.el[1], -0.2, d);
+    J.body.rotation.set(mix(J.body.rotation.x, -0.15, d), 0, SLIDE_ROLL * d);
+    J.body.position.set(0, mix(0, -0.08, d), 0.2 * d);
     if (J.tail) mixX(J.tail, 1.7, d);
   }
 
   const g = Math.max(-1, Math.min(1, dodge)) * (1 - d);
   if (g !== 0) {
-    // side-step flick: the body snaps side-on toward the new lane and leans into it
+    // side-step flick: the body snaps side-on toward the new lane and leans hard into it
     const m = Math.abs(g);
     J.body.rotation.y = g * DODGE_TURN;
-    J.body.rotation.z += -g * 0.3;
+    J.body.rotation.z += -g * 0.45;
     J.body.rotation.x *= 1 - 0.5 * m;
     J.spine.rotation.y += -g * 0.3;
     J.head.rotation.y += -g * 0.9;
@@ -277,8 +274,8 @@ export function poseRunner(J, { runPhase, air = 0, lift = 0, slide = 0, dodge = 
   }
 }
 
-/** Quarter turn onto the hip in the slide, and side-on in a dodge. */
-export const SLIDE_ROLL = 1.35;
+/** A slight tilt onto one hip in the slide (the body stays square to the street), and side-on in a dodge. */
+export const SLIDE_ROLL = 0.12;
 export const DODGE_TURN = 1.4;
 
 export { buildRunner };

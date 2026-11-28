@@ -1,25 +1,34 @@
 import * as THREE from "three";
-import { createRng } from "../../platform/rng";
-import { CFG, KINDS, type Kind, laneX } from "./config";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { CFG, KINDS, type Action, type Kind, laneX } from "./config";
 import type { Runner } from "./Runner";
 import { VrmRunner } from "./art/VrmRunner";
 import { runnerPose } from "./art/runnerPose";
-import { RUNNERS, buildRunner, poseRunner } from "./art/runnerModel";
-import { STREET, TREES, make, makeBuilding } from "./art/props";
+import { RUNNERS, buildRunner, poseRunner, standPose } from "./art/runnerModel";
+import { make, STREET } from "./art/props";
+import { makeLit } from "./art/kit";
 import { bendTree, bendUniforms, curveAt } from "./art/curve";
+import { Sky } from "./art/sky";
+import { CHUNK_LEN, buildScenery, groundTexture, type Chunk } from "./art/scenery";
+import { DizzyStars, Particles } from "./art/fx";
 
 /** The model is authored about 1.95 m tall; this brings it to the runner's hit height. */
 const RUNNER_SCALE = 0.92;
+/** Follow camera: a little lower and closer than before, so obstacles read sooner. */
+const CAM_Y = 2.9;
+const CAM_Z = 5.4;
+const LOOK_Y = 1.1;
+const LOOK_Z = -14;
 /** Lane-change speed (m/s) at which the dodge turn is fully side-on. */
-const CAM_Y = 3.4;
-const CAM_Z = 6.4;
 const DODGE_FULL_SPEED = Math.abs(laneX(1) - laneX(0)) * 5;
 
 /** Road width: three lanes plus a margin; scenery moves out by however much wider than the original 6.4 m. */
 const ROAD_W = laneX(3) + 0.8;
 const WIDEN = (ROAD_W - 6.4) / 2;
+const CHUNKS = 7;
 
-type RunnerId = keyof typeof RUNNERS;
+export type RunnerId = keyof typeof RUNNERS;
+export const RUNNER_IDS = Object.keys(RUNNERS) as RunnerId[];
 const RUNNER_KEY = "funzone-runner";
 
 /** `?runner=kip` or `?runner=juno` picks the character and is remembered for next time. */
@@ -39,8 +48,6 @@ function pickRunner(): RunnerId {
   return "kip";
 }
 
-const flat = (color: THREE.ColorRepresentation) => new THREE.MeshLambertMaterial({ color });
-
 /** Build-time helper: bend an object's materials and hand it back. */
 const bent = <T extends THREE.Object3D>(o: T): T => {
   bendTree(o);
@@ -59,25 +66,138 @@ function fallAngle(t: number): number {
   return FALL_TILT * (1 - ease((t - lie) / (up - lie)));
 }
 
-/** Obstacle models. Colour always encodes the action (yellow jump, teal duck, red dodge). */
-function buildObstacle(kind: Kind): THREE.Object3D {
-  const g = make(kind);
-  g.userData.kind = kind;
-  g.userData.action = KINDS[kind].action;
-  return g;
+const ACTION_COLOR: Record<Action, string> = { jump: "#FFC21A", duck: "#19B3B8", dodge: "#E5484D" };
+/** Visual top of each obstacle (m), for placing its action icon above it. */
+const TOP: Record<Kind, number> = {
+  hurdle: 0.62, puddle: 0.4, bump: 0.42, board: 0.8,
+  awning: 2.3, sign: 2.4, branch: 2.2,
+  car: 1.45, barrier: 1.25, skip: 1.45, crates: 1.55,
+};
+
+/** A round badge in the action's colour with a white arrow: up to jump, down to duck, sideways to dodge. */
+function iconTexture(action: Action): THREE.CanvasTexture {
+  const S = 128, c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, Math.PI * 2);
+  g.fillStyle = ACTION_COLOR[action]; g.fill();
+  g.lineWidth = 8; g.strokeStyle = "#FFFFFF"; g.stroke();
+  g.fillStyle = "#FFFFFF"; g.strokeStyle = "#152232"; g.lineWidth = 4; g.lineJoin = "round";
+  const poly = (pts: number[][]) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.stroke(); g.fill(); };
+  if (action === "jump") poly([[64, 24], [100, 62], [78, 62], [78, 102], [50, 102], [50, 62], [28, 62]]);
+  else if (action === "duck") poly([[64, 104], [100, 66], [78, 66], [78, 26], [50, 26], [50, 66], [28, 66]]);
+  else poly([[18, 64], [44, 38], [44, 54], [84, 54], [84, 38], [110, 64], [84, 90], [84, 74], [44, 74], [44, 90]]);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
-/** Three.js scene: street, scrolling scenery, obstacle/coin pools, runner mesh, camera. */
+/** The rig's joints (the builder is untyped, so name what the world touches). */
+type Rig = ReturnType<typeof buildRunner> & {
+  spine: THREE.Object3D;
+  head: THREE.Object3D;
+  tail: THREE.Object3D | null;
+  tailSegs: THREE.Object3D[];
+  band?: THREE.Object3D;
+  sash?: THREE.Object3D;
+  sh: THREE.Object3D[]; el: THREE.Object3D[]; hp: THREE.Object3D[]; kn: THREE.Object3D[]; an: THREE.Object3D[];
+};
+
+/** What the game hands the world for each coin. */
+export interface CoinView {
+  lane: number;
+  d: number;
+  y: number;
+  taken: boolean;
+  /** Seconds since it was collected (-1 = not yet). */
+  takenT: number;
+}
+
+/** Runner joints that move; everything else is merged into the joint it hangs from. */
+function animatedJoints(J: Rig): THREE.Object3D[] {
+  const list: THREE.Object3D[] = [J.root, J.body, J.hips, J.spine, J.head, ...J.sh, ...J.el, ...J.hp, ...J.kn, ...J.an];
+  if (J.tail) list.push(J.tail, ...J.tailSegs);
+  if (J.band) list.push(J.band);
+  if (J.sash) list.push(J.sash);
+  return list;
+}
+
+/**
+ * Collapse the runner's ~120 small parts into a few meshes per moving joint. Plain cel
+ * colours become vertex colours on one material the runner owns (so it can flash and
+ * fade on its own); other materials are copied per runner for the same reason.
+ */
+function mergeRig(J: Rig) {
+  const joints = new Set(animatedJoints(J));
+  J.root.updateMatrixWorld(true);
+  const lit = makeLit();
+  const copies = new Map<THREE.Material, THREE.Material>();
+  const buckets = new Map<THREE.Object3D, Map<THREE.Material, THREE.BufferGeometry[]>>();
+  const meshes: THREE.Mesh[] = [];
+  const hulls: THREE.Mesh[] = [];
+  const col = new THREE.Color();
+  const rel = new THREE.Matrix4();
+  J.root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    let a = mesh.parent;
+    while (a && !joints.has(a)) a = a.parent;
+    if (!a) return;
+    const src = mesh.material as THREE.Material;
+    let g = mesh.geometry.clone();
+    for (const k of Object.keys(g.attributes)) if (k !== "position" && k !== "normal") g.deleteAttribute(k);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+    g = g.applyMatrix4(rel.copy(a.matrixWorld).invert().multiply(mesh.matrixWorld));
+    let mat: THREE.Material;
+    if (mesh.userData.hull) {
+      if (!copies.has(src)) copies.set(src, src.clone());
+      mat = copies.get(src)!;
+    } else if (src.userData.plain) {
+      col.set(src.userData.plain as string);
+      const n = g.attributes.position.count, arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) arr.set([col.r, col.g, col.b], i * 3);
+      g.setAttribute("color", new THREE.BufferAttribute(arr, 3));
+      mat = lit;
+    } else {
+      if (!copies.has(src)) copies.set(src, src.clone());
+      mat = copies.get(src)!;
+    }
+    if (!buckets.has(a)) buckets.set(a, new Map());
+    const b = buckets.get(a)!;
+    if (!b.has(mat)) b.set(mat, []);
+    b.get(mat)!.push(g);
+    meshes.push(mesh);
+  });
+  for (const m of meshes) m.parent?.remove(m);
+  for (const [joint, b] of buckets) {
+    for (const [mat, gs] of b) {
+      const merged = mergeGeometries(gs);
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.frustumCulled = false;
+      if ((mat as THREE.ShaderMaterial).isShaderMaterial) { mesh.userData.hull = true; hulls.push(mesh); }
+      joint.add(mesh);
+    }
+  }
+  const fadeable = [lit, ...[...copies.values()].filter((m) => !(m as THREE.ShaderMaterial).isShaderMaterial)];
+  return { lit, hulls, fadeable };
+}
+
+type Mode = "menu" | "countdown" | "play" | "over";
+
+/** Three.js scene: street, scrolling scenery, obstacle pools, coins, runner, effects and camera. */
 export class World {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 140);
+  readonly camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 220);
   private pools = new Map<Kind, THREE.Object3D[]>();
-  private coinPool: THREE.Object3D[] = [];
   private dashes: THREE.InstancedMesh;
-  private buildings: { mesh: THREE.Object3D; d: number }[] = [];
-  private buildingSpan = 0;
+  private chunks: Chunk[] = [];
+  private chunkSpan = 0;
   private runnerGroup = new THREE.Group();
-  private rig: ReturnType<typeof buildRunner>;
+  private rig!: Rig;
+  private rigMats!: ReturnType<typeof mergeRig>;
+  runnerId: RunnerId = pickRunner();
   private airAmount = 0;
   private dodgeAmount = 0;
   private lastX = 0;
@@ -85,85 +205,132 @@ export class World {
   private model: VrmRunner | null = null;
   private slideAmount = 0;
   private shake = 0;
+  private flash = 0;
+  private squash = 0;
   private camX = 0;
+  private baseFov = 60;
   private dummy = new THREE.Object3D();
+  private sky = new Sky();
+  private hemi: THREE.HemisphereLight;
+  private sun: THREE.DirectionalLight;
+  private textures: THREE.Texture[] = [];
+  private fx = new Particles();
+  private stars = new DizzyStars();
+  private ringMats = new Map<Action, THREE.MeshBasicMaterial>();
+  private iconTex = new Map<Action, THREE.Texture>();
+  private coinParts: THREE.InstancedMesh[] = [];
+  private coinShadows: THREE.InstancedMesh;
+  private mode: Mode = "menu";
+  private modeT = 0;
+  private fromCam = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+  private lookAt = new THREE.Vector3();
+  private tmp = new THREE.Vector3();
+  private dustT = 0;
+  private headPos = new THREE.Vector3();
+  private menuCam = { pos: new THREE.Vector3(2.9, 1.4, -2.9), look: new THREE.Vector3(0, 1.0, 0) };
+  /** On wide screens the menu card sits on the left, so frame the runner right of centre. */
+  private sideShift = 0;
 
   constructor(private renderer: THREE.WebGLRenderer) {
     const s = this.scene;
-    s.background = new THREE.Color(STREET.sky);
-    s.fog = new THREE.Fog(STREET.sky, 40, 110);
-    s.add(new THREE.HemisphereLight(0xffffff, 0x667788, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(4, 10, 6);
-    s.add(sun);
+    const c = this.sky.colors as Record<string, THREE.Color>;
+    s.fog = new THREE.Fog(c.horizon.clone(), 45, 120);
+    this.hemi = new THREE.HemisphereLight(c.hemiSky, c.hemiGround, 1.25);
+    this.sun = new THREE.DirectionalLight(c.sun, 1.9);
+    this.sun.position.set(-6, 10, 5);
+    s.add(this.hemi, this.sun);
 
-    // ground
-    const ground = (w: number, color: string, x: number) => {
-      // many segments along z so the road can bend smoothly
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 160, 1, 80), flat(color));
+    // ground: textured asphalt, paving and grass that scroll with the run
+    const ground = (w: number, kind: "asphalt" | "paving" | "grass", x: number, tile = 4) => {
+      const tex = groundTexture(kind, w / tile, 160 / tile);
+      tex.userData.tile = tile;
+      this.textures.push(tex);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 160, 1, 80), new THREE.MeshLambertMaterial({ map: tex }));
       m.rotation.x = -Math.PI / 2;
       m.position.set(x, 0, -70);
+      m.frustumCulled = false;
       s.add(m);
     };
-    ground(ROAD_W, STREET.road, 0);
-    ground(3, STREET.pavement, -(ROAD_W / 2 + 1.5));
-    ground(3, STREET.verge, ROAD_W / 2 + 1.5);
-    ground(40, STREET.plaza, -(ROAD_W / 2 + 3 + 20));
-    ground(40, STREET.park, ROAD_W / 2 + 3 + 20);
-    const kerb = flat(STREET.kerb);
+    ground(ROAD_W, "asphalt", 0);
+    ground(3, "paving", -(ROAD_W / 2 + 1.5), 3);
+    ground(3, "grass", ROAD_W / 2 + 1.5);
+    ground(40, "paving", -(ROAD_W / 2 + 3 + 20), 3);
+    ground(60, "grass", ROAD_W / 2 + 3 + 30);
+    const kerb = new THREE.MeshLambertMaterial({ color: STREET.kerb });
     const kerbGeo = new THREE.BoxGeometry(0.2, 0.14, 160, 1, 1, 80);
     for (const x of [-ROAD_W / 2, ROAD_W / 2]) {
       const k = new THREE.Mesh(kerbGeo, kerb);
       k.position.set(x, 0.07, -70);
+      k.frustumCulled = false;
       s.add(k);
     }
 
-    // lane dashes
+    // lane dashes and edge lines
     const dashCount = 2 * 30;
-    this.dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.02, 1.6), flat(STREET.line), dashCount);
+    this.dashes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.02, 1.6), new THREE.MeshLambertMaterial({ color: STREET.line }), dashCount);
+    this.dashes.frustumCulled = false;
     s.add(this.dashes);
+    const edge = new THREE.MeshLambertMaterial({ color: "#E9E7E1" });
+    for (const x of [-ROAD_W / 2 + 0.35, ROAD_W / 2 - 0.35]) {
+      const e = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.015, 160, 1, 1, 80), edge);
+      e.position.set(x, 0.012, -70);
+      e.frustumCulled = false;
+      s.add(e);
+    }
 
-    // scenery: shopfronts, lamps and planters on the left, trees and planting on the right
-    const rng = createRng(1234);
-    const scenery = (mesh: THREE.Object3D, x: number, d: number, ry = 0) => {
-      mesh.position.x = x;
-      mesh.rotation.y = ry;
-      s.add(mesh);
-      this.buildings.push({ mesh, d });
-    };
-    const span = 132;
-    for (let d = 0, i = 0; d < span; i++) {
-      const w = Math.min(5 + rng.next() * 4, span - d);
-      const h = 5 + rng.next() * 8;
-      scenery(makeBuilding(4, h, w - 0.3, rng.int(6)), -8.4 - WIDEN, d + w / 2);
-      d += w;
-    }
-    for (let d = 6; d < span; d += 22) {
-      scenery(make("lamp"), -3.75 - WIDEN, d);
-      scenery(make(rng.next() < 0.5 ? "planter" : "topiary"), -5.7 - WIDEN, d + 8 + rng.next() * 6, Math.PI / 2);
-    }
-    for (let d = 0; d < span - 3; d += 5.5 + rng.next() * 3) {
-      scenery(make(TREES[rng.int(TREES.length)]), 6.6 + WIDEN + rng.next() * 1.6, d, rng.next() * 6.28);
-      if (rng.next() < 0.6) scenery(make(TREES[rng.int(TREES.length)]), 10.5 + WIDEN + rng.next() * 4, d + 2 + rng.next() * 2, rng.next() * 6.28);
-    }
-    for (let d = 1; d < span - 2; d += 2.2 + rng.next() * 2.4) {
-      scenery(make((["bush", "grass", "flowers", "grass", "bush"] as const)[rng.int(5)]), 3.9 + WIDEN + rng.next() * 1.6, d, rng.next() * 6.28);
-    }
-    this.buildingSpan = span;
+    // scenery, merged into chunks that leapfrog each other as the street scrolls
+    this.chunks = buildScenery({ widen: WIDEN, roadW: ROAD_W, chunks: CHUNKS });
+    this.chunkSpan = CHUNKS * CHUNK_LEN;
+    for (const ch of this.chunks) s.add(ch.mesh);
 
-    // runner: Kip or Juno, facing down the street
-    this.rig = buildRunner(RUNNERS[pickRunner()]);
-    this.rig.root.rotation.y = Math.PI;
-    this.rig.root.scale.setScalar(RUNNER_SCALE);
-    this.runnerGroup.add(this.rig.root);
-    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.45, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25 }));
+    // coins: a few instanced draws for every coin on the street
+    const coin: THREE.Object3D = make("coin");
+    coin.updateMatrixWorld(true);
+    coin.traverse((o: THREE.Object3D) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const g = m.geometry.clone().applyMatrix4(m.matrixWorld);
+      let mat = m.material as THREE.Material;
+      if ((mat as THREE.ShaderMaterial).isShaderMaterial) {
+        // the ink outline shader ignores instancing; give the coins one that doesn't
+        const src = mat as THREE.ShaderMaterial;
+        mat = new THREE.ShaderMaterial({
+          uniforms: { thickness: { value: 0.008 }, color: { value: (src.uniforms.color.value as THREE.Color).clone() } },
+          vertexShader: `uniform float thickness;
+            void main(){ vec4 p = vec4(position + normal * thickness, 1.0);
+            #ifdef USE_INSTANCING
+              p = instanceMatrix * p;
+            #endif
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p.xyz, 1.0); }`,
+          fragmentShader: src.fragmentShader,
+          side: THREE.BackSide,
+        });
+      }
+      const im = new THREE.InstancedMesh(g, mat, 96);
+      im.count = 0;
+      im.frustumCulled = false;
+      this.coinParts.push(im);
+      s.add(im);
+    });
+    this.coinShadows = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(0.26, 16).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.16, depthWrite: false }),
+      96,
+    );
+    this.coinShadows.count = 0;
+    this.coinShadows.frustumCulled = false;
+    s.add(this.coinShadows);
+
+    // runner
+    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.45, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.position.y = 0.02;
     s.add(this.runnerGroup, this.shadow);
 
-    this.camera.position.set(0, CAM_Y, CAM_Z);
-    this.camera.lookAt(0, 1, -10);
     bendTree(s);
+    // added after the bend: these live at the camera or near the runner
+    s.add(this.sky.group, this.fx.points, this.stars.group);
+    this.setRunner(this.runnerId);
 
     // A modelled character replaces the built-in runner when its file is present.
     VrmRunner.tryLoad(`${import.meta.env.BASE_URL}characters/runner.vrm`)
@@ -177,19 +344,90 @@ export class World {
       .catch((err) => console.warn("[runner] could not load characters/runner.vrm, using the built-in runner", err));
   }
 
+  /** Swap the built-in runner (Kip or Juno) and remember the choice. */
+  setRunner(id: RunnerId): void {
+    if (this.rig) this.runnerGroup.remove(this.rig.root);
+    this.runnerId = id;
+    try { localStorage.setItem(RUNNER_KEY, id); } catch { /* storage blocked */ }
+    this.rig = buildRunner(RUNNERS[id]) as Rig;
+    this.rigMats = mergeRig(this.rig);
+    this.rig.root.rotation.y = Math.PI;
+    this.rig.root.scale.setScalar(RUNNER_SCALE);
+    bendTree(this.rig.root);
+    this.runnerGroup.add(this.rig.root);
+    if (this.model) this.rig.root.visible = false;
+  }
+
+  /** Camera and pose mode: menu idle, countdown fly-in, running, or the game-over orbit. */
+  setMode(mode: Mode): void {
+    if (mode === this.mode) return;
+    this.fromCam.pos.copy(this.camera.position);
+    this.fromCam.look.copy(this.lookAt);
+    this.mode = mode;
+    this.modeT = 0;
+  }
+
+  /** New run: morning sky, no leftover effects. */
+  resetRun(): void {
+    this.sky.reset(0);
+    this.flash = this.squash = this.shake = 0;
+  }
+
   resize(w: number, h: number): void {
     this.camera.aspect = w / h;
     // narrower screens: pull back so all three lanes stay visible
-    this.camera.fov = w / h < 1.2 ? 75 : 60;
+    this.baseFov = w / h < 1.2 ? 75 : 60;
+    this.sideShift = w / h > 1 ? (h < 500 ? 1.7 : 1) : 0;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.fx.setViewHeight(h * this.renderer.getPixelRatio());
+  }
+
+  /** Obstacle models carry a blob shadow, a glow ring in their action colour, and an action badge. */
+  private buildObstacle(kind: Kind): THREE.Object3D {
+    const action = KINDS[kind].action;
+    const g = new THREE.Group();
+    const body = make(kind);
+    g.add(body);
+    const depth = Math.max(KINDS[kind].depth, 0.5);
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.2, depthWrite: false }),
+    );
+    shadow.scale.set(1.0, 1, depth * 0.6 + 0.2);
+    shadow.position.y = 0.014;
+    g.add(shadow);
+    if (!this.ringMats.has(action)) {
+      this.ringMats.set(action, new THREE.MeshBasicMaterial({ color: ACTION_COLOR[action], transparent: true, opacity: 0.6, depthWrite: false }));
+      this.iconTex.set(action, iconTexture(action));
+    }
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 48).rotateX(-Math.PI / 2), this.ringMats.get(action)!);
+    ring.scale.set(1.18, 1, depth * 0.62 + 0.35);
+    ring.position.y = 0.02;
+    g.add(ring);
+    const icon = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.8, 0.8),
+      new THREE.MeshBasicMaterial({ map: this.iconTex.get(action)!, transparent: true, depthWrite: false, fog: false }),
+    );
+    icon.position.y = TOP[kind] + 0.75;
+    icon.renderOrder = 4;
+    g.add(icon);
+    g.userData = { kind, action, body, ring, icon, shadow };
+    g.traverse((o) => (o.frustumCulled = false));
+    return g;
   }
 
   takeObstacle(kind: Kind): THREE.Object3D {
     const pool = this.pools.get(kind) ?? [];
     this.pools.set(kind, pool);
-    const obj = pool.pop() ?? bent(buildObstacle(kind));
+    const obj = pool.pop() ?? bent(this.buildObstacle(kind));
     obj.visible = true;
+    const u = obj.userData;
+    (u.body as THREE.Object3D).rotation.set(0, 0, 0);
+    (u.body as THREE.Object3D).position.set(0, 0, 0);
+    (u.body as THREE.Object3D).scale.setScalar(1);
+    (u.ring as THREE.Object3D).visible = (u.icon as THREE.Object3D).visible = (u.shadow as THREE.Object3D).visible = true;
     this.scene.add(obj);
     return obj;
   }
@@ -199,28 +437,95 @@ export class World {
     this.pools.get(obj.userData.kind as Kind)!.push(obj);
   }
 
-  takeCoin(): THREE.Object3D {
-    const c = this.coinPool.pop() ?? bent(make("coin"));
-    c.visible = true;
-    this.scene.add(c);
-    return c;
-  }
-
-  freeCoin(c: THREE.Object3D): void {
-    this.scene.remove(c);
-    this.coinPool.push(c);
-  }
-
-  /** Place a pooled object at a lane and track distance. */
+  /** Place a pooled object at a lane and track distance; fade its badge in the last few metres. */
   place(obj: THREE.Object3D, lane: number, d: number, dist: number, y = 0): void {
-    obj.position.set(laneX(lane), y, -(d - dist));
+    const ahead = d - dist;
+    obj.position.set(laneX(lane), y, -ahead);
+    const icon = obj.userData.icon as THREE.Mesh | undefined;
+    if (icon) {
+      const k = THREE.MathUtils.clamp((ahead - 7) / 6, 0, 1);
+      (icon.material as THREE.MeshBasicMaterial).opacity = k;
+      icon.visible = k > 0.01;
+      // bigger when far away so it stays readable
+      icon.scale.setScalar(1 + Math.max(0, ahead - 10) / 22);
+      icon.position.y = TOP[obj.userData.kind as Kind] + 0.75 * icon.scale.x;
+    }
   }
 
-  bump(): void {
-    this.shake = 0.35;
+  /** Knocked-aside obstacle: tumbles off the lane and shrinks away. */
+  knock(obj: THREE.Object3D, t: number, dir: number): void {
+    const u = obj.userData, body = u.body as THREE.Object3D;
+    (u.ring as THREE.Object3D).visible = (u.icon as THREE.Object3D).visible = false;
+    (u.shadow as THREE.Object3D).visible = t < 0.3;
+    body.position.set(dir * t * 4.5, Math.max(0, 5 * t - 9 * t * t), -t * 2);
+    body.rotation.set(-t * 2, 0, -dir * t * 4);
+    body.scale.setScalar(Math.max(0, 1 - Math.max(0, t - 0.45) * 1.6));
   }
 
-  update(dt: number, dist: number, runner: Runner, time: number): void {
+  /** Draw every coin with instancing; collected coins pop up and shrink. */
+  drawCoins(coins: readonly CoinView[], dist: number, time: number): void {
+    let n = 0;
+    const d = this.dummy;
+    for (const c of coins) {
+      if (n >= 96) break;
+      const z = -(c.d - dist);
+      if (z < -95) continue;
+      let s = 1, y = c.y;
+      if (c.takenT >= 0) {
+        const k = c.takenT / 0.25;
+        if (k >= 1) continue;
+        s = 1 + k * 0.8 - k * k * 1.6;
+        y += k * 0.9;
+      }
+      if (s <= 0) continue;
+      d.position.set(laneX(c.lane - 1), y, z);
+      d.rotation.set(0, time * 3 + c.d + (c.takenT >= 0 ? c.takenT * 30 : 0), 0);
+      d.scale.setScalar(s);
+      d.updateMatrix();
+      for (const p of this.coinParts) p.setMatrixAt(n, d.matrix);
+      d.position.set(laneX(c.lane - 1), 0.02, z);
+      d.rotation.set(0, 0, 0);
+      d.scale.setScalar(c.takenT >= 0 ? 0 : 1 / (1 + c.y * 0.35));
+      d.updateMatrix();
+      this.coinShadows.setMatrixAt(n, d.matrix);
+      n++;
+    }
+    for (const p of [...this.coinParts, this.coinShadows]) {
+      p.count = n;
+      p.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /** Screen position (CSS px) of a point on the street, or null when it is behind the camera. */
+  toScreen(lane: number, ahead: number, y: number): { x: number; y: number } | null {
+    const v = this.tmp.set(laneX(lane), y, -ahead).project(this.camera);
+    if (v.z > 1) return null;
+    const el = this.renderer.domElement;
+    return { x: (v.x * 0.5 + 0.5) * el.clientWidth, y: (-v.y * 0.5 + 0.5) * el.clientHeight };
+  }
+
+  coinFx(lane: number, ahead: number, y: number): void {
+    this.fx.burst(laneX(lane), y, -ahead, { color: "#FFE07A", count: 10, speed: 2.2, up: 2.2, life: 0.45, gravity: 4, size: 0.12 });
+    this.fx.burst(laneX(lane), y, -ahead, { color: "#FFFFFF", count: 5, speed: 1.2, up: 1.5, life: 0.3, gravity: 0, size: 0.18 });
+  }
+
+  landFx(x: number): void {
+    this.squash = 0.16;
+    this.fx.burst(x, 0.05, 0.1, { color: "#D8D2C6", count: 10, speed: 2.4, up: 0.6, life: 0.45, gravity: 1, size: 0.22, back: 3 });
+  }
+
+  hitFx(x: number, action: Action): void {
+    this.shake = 0.45;
+    this.flash = 1;
+    this.fx.burst(x, 0.9, -0.6, { color: ACTION_COLOR[action], count: 16, speed: 3.5, up: 3, life: 0.6, gravity: 8, size: 0.16 });
+    this.fx.burst(x, 1.0, -0.6, { color: "#FFFFFF", count: 10, speed: 4.5, up: 2, life: 0.35, gravity: 2, size: 0.12 });
+    this.fx.burst(x, 0.05, 0, { color: "#D8D2C6", count: 12, speed: 2.5, up: 0.5, life: 0.6, gravity: 1, size: 0.26 });
+  }
+
+  update(dt: number, dist: number, runner: Runner, time: number, speed: number, stage: number): void {
+    this.modeT += dt;
+    const ease = (rate: number) => Math.min(dt * rate, 1);
+
     // dashes
     const spacing = 4;
     const off = dist % spacing;
@@ -228,20 +533,20 @@ export class World {
     for (const x of [laneX(-0.5), laneX(0.5)]) {
       for (let k = 0; k < 30; k++) {
         this.dummy.position.set(x, 0.01, -(k * spacing - off) + 4);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.setScalar(1);
         this.dummy.updateMatrix();
         this.dashes.setMatrixAt(i++, this.dummy.matrix);
       }
     }
     this.dashes.instanceMatrix.needsUpdate = true;
+    for (const t of this.textures) t.offset.y = (dist / (t.userData.tile as number)) % 1;
 
-    // scenery recycle
-    for (const b of this.buildings) {
-      let z = -(b.d - dist);
-      if (z > 12) {
-        b.d += this.buildingSpan;
-        z = -(b.d - dist);
-      }
-      b.mesh.position.z = z;
+    // scenery chunks leapfrog to the front once fully behind the camera
+    for (const ch of this.chunks) {
+      while (ch.d + CHUNK_LEN < dist - 14) ch.d += this.chunkSpan;
+      while (ch.d > dist + this.chunkSpan - CHUNK_LEN - 14) ch.d -= this.chunkSpan; // a new run starts back at 0
+      ch.mesh.position.z = -(ch.d - dist);
     }
 
     // gentle curves ahead
@@ -249,47 +554,124 @@ export class World {
     bendUniforms.uBend.value = curve.bend;
     bendUniforms.uHill.value = curve.hill;
 
+    // sky and light follow the stage
+    this.sky.setStage(stage);
+    const c = this.sky.colors as Record<string, THREE.Color | number>;
+    (this.scene.fog as THREE.Fog).color.copy(c.horizon as THREE.Color);
+    this.hemi.color.copy(c.hemiSky as THREE.Color);
+    this.hemi.groundColor.copy(c.hemiGround as THREE.Color);
+    this.hemi.intensity = c.hemiI as number;
+    this.sun.color.copy(c.sun as THREE.Color);
+    this.sun.intensity = c.sunI as number;
+    const pulse = 0.45 + 0.25 * Math.sin(time * 6);
+    for (const m of this.ringMats.values()) m.opacity = pulse;
+
     // runner pose
     const g = this.runnerGroup;
-    g.position.set(runner.x, runner.y, 0);
-    // knock-down: thrown back onto the ground, a moment lying there, then back up
-    const fall = runner.falling ? fallAngle(runner.fall) : 0;
+    const playing = this.mode === "play";
+    g.position.set(playing ? runner.x : 0, playing ? runner.y : 0, 0);
+    const fall = playing && runner.falling ? fallAngle(runner.fall) : 0;
     g.rotation.x = fall;
-    this.shadow.position.x = runner.x;
-    this.shadow.scale.setScalar(1 / (1 + runner.y * 0.6));
-    const airborne = runner.y > 0.01;
-    const ease = (rate: number) => Math.min(dt * rate, 1);
-    this.slideAmount += ((runner.ducking ? 1 : 0) - this.slideAmount) * ease(14);
+    this.shadow.position.x = g.position.x;
+    this.shadow.scale.setScalar(1 / (1 + g.position.y * 0.6));
+    const airborne = playing && runner.y > 0.01;
+    this.slideAmount += ((playing && runner.ducking ? 1 : 0) - this.slideAmount) * ease(14);
     this.airAmount += ((airborne ? 1 : 0) - this.airAmount) * ease(18);
-    // lane-change speed, as a share of the fastest the lane spring moves
     const vx = dt > 0 ? (runner.x - this.lastX) / dt : 0;
     this.lastX = runner.x;
     const dodge = THREE.MathUtils.clamp(vx / DODGE_FULL_SPEED, -1, 1);
     this.dodgeAmount += (dodge - this.dodgeAmount) * ease(22);
+    this.squash = Math.max(0, this.squash - dt * 0.9);
+    const sq = this.squash * Math.sin(Math.min(1, (0.16 - this.squash) / 0.16) * Math.PI + Math.PI / 2) ;
+    g.scale.set(1 + Math.max(0, sq) * 0.5, 1 - Math.max(0, sq), 1 + Math.max(0, sq) * 0.5);
     if (this.rig.root.visible) {
-      poseRunner(this.rig, {
-        runPhase: runner.runPhase,
-        // arms and legs fly up as you go over
-        air: Math.max(this.airAmount, fall > 0 ? Math.min(fall / FALL_TILT, 1) * 0.8 : 0),
-        lift: THREE.MathUtils.clamp(runner.vy / CFG.jumpVel, -1, 1),
-        slide: this.slideAmount,
-        // the model faces away from the camera, so its left hand is on the world's right
-        dodge: -this.dodgeAmount,
-        time,
-      });
+      if (playing) {
+        poseRunner(this.rig, {
+          runPhase: runner.runPhase,
+          // arms and legs fly up as you go over
+          air: Math.max(this.airAmount, fall > 0 ? Math.min(fall / FALL_TILT, 1) * 0.8 : 0),
+          lift: THREE.MathUtils.clamp(runner.vy / CFG.jumpVel, -1, 1),
+          slide: this.slideAmount,
+          // the model faces away from the camera, so its left hand is on the world's right
+          dodge: -this.dodgeAmount,
+          time,
+        });
+      } else {
+        standPose(this.rig, performance.now() / 1000);
+      }
     }
-    if (this.model) {
-      this.model.update(dt, runnerPose({ runPhase: runner.runPhase, airborne, slide: this.slideAmount }));
-    }
-    g.visible = runner.ghost > 0 ? Math.floor(time * 12) % 2 === 0 : true;
+    if (this.model) this.model.update(dt, runnerPose({ runPhase: runner.runPhase, airborne, slide: this.slideAmount }));
 
-    // camera: follows the runner into each lane, with a small shake on hits
+    // invulnerable after getting up: a soft see-through pulse instead of blinking
+    const ghost = playing && runner.ghost > 0;
+    const fade = ghost ? 0.4 + 0.3 * Math.sin(time * 26) : 1;
+    for (const m of this.rigMats.fadeable) {
+      m.transparent = fade < 1;
+      m.opacity = fade;
+    }
+    for (const h of this.rigMats.hulls) h.visible = !ghost;
+    // hit flash
+    this.flash = Math.max(0, this.flash - dt * 3.5);
+    this.rigMats.lit.emissive.setRGB(this.flash * 0.9, this.flash * 0.15, this.flash * 0.15);
+
+    // dust while sliding
+    this.dustT -= dt;
+    if (playing && this.slideAmount > 0.6 && runner.y <= 0 && speed > 2 && this.dustT <= 0) {
+      this.dustT = 0.05;
+      this.fx.burst(runner.x, 0.05, 0.3, { color: "#D8D2C6", count: 2, speed: 1, up: 0.8, life: 0.5, gravity: 0.5, size: 0.2, back: speed * 0.6 });
+    }
+    this.fx.update(dt);
+
+    // dizzy stars over the head while down
+    if (playing && runner.falling && runner.fall > 0.25) {
+      this.rig.head.getWorldPosition(this.headPos);
+      this.stars.update(this.headPos, time, Math.min(1, (CFG.fallS - runner.fall) * 3));
+    } else this.stars.update(null, time, 0);
+
+    // camera
     this.shake = Math.max(0, this.shake - dt);
-    const sx = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
-    const sy = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
-    this.camX += (runner.x - this.camX) * Math.min(dt * 7, 1);
-    this.camera.position.set(this.camX + sx, CAM_Y + sy, CAM_Z);
-    this.camera.lookAt(this.camX, 1, -10);
+    const sh = this.shake * this.shake * 1.4;
+    const sx = sh * (Math.sin(time * 61) + Math.sin(time * 37 + 1.3)) * 0.5;
+    const sy = sh * (Math.sin(time * 53 + 0.7) + Math.sin(time * 29)) * 0.5;
+    this.camX += (runner.x - this.camX) * ease(7);
+    const speedK = THREE.MathUtils.clamp((speed - 6) / 8, 0, 1);
+    const bob = playing && runner.y <= 0 && !runner.falling ? Math.abs(Math.sin(runner.runPhase)) * 0.05 * (0.5 + speedK) : 0;
+    const playPos = this.tmp.set(this.camX + sx, CAM_Y + sy + bob, CAM_Z);
+    const playLook = new THREE.Vector3(this.camX, LOOK_Y, LOOK_Z);
+    const fov = this.baseFov + (playing ? speedK * 8 : 0);
+    this.camera.fov += (fov - this.camera.fov) * ease(3);
+    this.camera.updateProjectionMatrix();
+    let pos: THREE.Vector3, look: THREE.Vector3;
+    if (this.mode === "menu") {
+      const sway = Math.sin(performance.now() / 2400) * 0.25;
+      pos = this.menuCam.pos.clone().add(new THREE.Vector3(sway, 0, sway * 0.4));
+      look = this.shiftLook(pos, this.menuCam.look, this.sideShift * 1.3);
+    } else if (this.mode === "countdown") {
+      const k = Math.min(1, this.modeT / 2.4);
+      const e = k * k * (3 - 2 * k);
+      pos = this.fromCam.pos.clone().lerp(playPos, e);
+      look = this.fromCam.look.clone().lerp(playLook, e);
+    } else if (this.mode === "over") {
+      const a = this.modeT * 0.22, r = 5.5;
+      const target = new THREE.Vector3(Math.sin(a + 0.35) * r, 2.2, Math.cos(a + 0.35) * r);
+      const k = Math.min(1, this.modeT / 1.5);
+      pos = this.fromCam.pos.clone().lerp(target, k * k * (3 - 2 * k));
+      look = this.fromCam.look.clone().lerp(this.shiftLook(pos, new THREE.Vector3(0, 0.9, 0), this.sideShift * 2.2), Math.min(1, this.modeT / 1.2));
+    } else {
+      pos = playPos;
+      look = playLook;
+    }
+    this.camera.position.copy(pos);
+    this.lookAt.copy(look);
+    this.camera.lookAt(look);
+    this.sky.update(dt, this.camera, time);
+  }
+
+  /** Aim to the left of `target` (as the camera sees it) so the target sits right of centre. */
+  private shiftLook(pos: THREE.Vector3, target: THREE.Vector3, by: number): THREE.Vector3 {
+    const f = target.clone().sub(pos).setY(0).normalize();
+    const right = new THREE.Vector3(-f.z, 0, f.x);
+    return target.clone().addScaledVector(right, -by);
   }
 
   render(): void {

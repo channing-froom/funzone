@@ -14,24 +14,30 @@
     <!-- HUD -->
     <div id="hud" class="hud" hidden>
       <div class="hud-left">
+        <div class="stat"><span>Score</span><b id="hudScore">0</b></div>
         <div class="stat"><span>Distance</span><b id="hudDist">0 m</b></div>
-        <div class="stat"><span>Coins</span><b id="hudCoins" class="gold">0</b></div>
-        <div id="hudLives" class="lives"></div>
+        <div class="stat" id="hudCoinStat"><span>Coins</span><b id="hudCoins" class="gold">0</b></div>
+        <div id="hudLives" class="lives" aria-label="Lives"></div>
       </div>
       <div class="hud-mid">
-        <div id="laneDots" class="lanes"><i></i><i class="on"></i><i></i></div>
-        <div id="hudStage" class="stage">Warm-up</div>
+        <div class="pill"><div id="laneDots" class="lanes"><i></i><i class="on"></i><i></i></div><span id="hudStage" class="stage">Warm-up</span></div>
       </div>
       <div class="hud-right">
         <canvas id="preview" width="160" height="120"></canvas>
         <span id="trackDot" class="dot"></span>
+        <button id="muteBtn" class="icon" aria-label="Sound on or off">♪</button>
         <button id="pauseBtn" class="icon" aria-label="Pause">II</button>
       </div>
     </div>
     <div id="toast" class="toast" hidden></div>
+    <canvas id="speedLines" class="speedlines"></canvas>
+    <div id="vignette" class="vignette"></div>
+    <div id="banner" class="banner" hidden></div>
+    <div id="hint" class="hint" hidden><i id="hintIcon"></i><b id="hintText"></b></div>
+    <div id="flyLayer" class="fly-layer"></div>
 
     <!-- Screens -->
-    <section id="sStart" class="screen">
+    <section id="sStart" class="screen side">
       <div class="card">
         <p class="eyebrow">Funzone · Game 01</p>
         <h1>Street Runner</h1>
@@ -41,6 +47,12 @@
           <li>Clear about 2 m of floor and step back 2 to 3 m.</li>
           <li>Make sure the room is well lit, facing the light.</li>
         </ol>
+        <div class="pick" role="radiogroup" aria-label="Runner">
+          <span class="pick-label">Runner</span>
+          <button class="chip" data-runner="kip" role="radio">Kip</button>
+          <button class="chip" data-runner="juno" role="radio">Juno</button>
+          <button id="muteStart" class="chip sound" aria-label="Sound on or off">Sound on</button>
+        </div>
         <div class="row">
           <button id="btnCamera" class="primary">Play with camera</button>
           <button id="btnKeys">Play with keys / swipes</button>
@@ -70,7 +82,13 @@
     <section id="sReady" class="screen" hidden>
       <div class="card center">
         <h2>Ready?</h2>
-        <div class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="track" /><circle id="ringFill" cx="50" cy="50" r="44" class="fill" /></svg><span class="ringlabel">HANDS<br />UP</span></div>
+        <div id="readyCam" class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="track" /><circle id="ringFill" cx="50" cy="50" r="44" class="fill" /></svg><span class="ringlabel">HANDS<br />UP</span></div>
+        <div id="readyKeys" class="keys" hidden>
+          <span><kbd>←</kbd><kbd>→</kbd> change lane</span>
+          <span><kbd>↑</kbd> or <kbd>Space</kbd> jump</span>
+          <span><kbd>↓</kbd> slide</span>
+          <span><kbd>Enter</kbd> start / pause</span>
+        </div>
         <p id="readyMsg">Raise both hands above your head and hold to start.</p>
         <div class="legend">
           <span><i class="sw jump"></i>Jump</span><span><i class="sw duck"></i>Duck</span><span><i class="sw dodge"></i>Step aside</span>
@@ -89,7 +107,7 @@
       </div>
     </section>
 
-    <section id="sOver" class="screen" hidden>
+    <section id="sOver" class="screen side" hidden>
       <div class="card center">
         <h2>Run over</h2>
         <div class="results">
@@ -98,6 +116,7 @@
           <div><span>Score</span><b id="rScore">0</b></div>
         </div>
         <p id="rBest" class="note"></p>
+        <p id="rTip" class="tip"></p>
         <p>Raise both hands for a new street.</p>
         <div class="row"><button id="btnAgain" class="primary">New street</button><button id="btnSame">Same street again</button><button id="btnMenu">Menu</button></div>
       </div>

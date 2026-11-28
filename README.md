@@ -57,9 +57,14 @@ phone test script.
 2. **Ready**: raise both hands above your head and hold for one second to start.
 3. **Play**: take a sidestep left or right to move one lane; you stay in that lane until you
    step again. Hop to jump, squat or bend to duck. Both hands up again pauses.
-4. Running into something knocks you down and your speed drops back to the start, then
-   builds up again with time and coins. Coins above head height need a jump. Three hits
-   and the run ends. Score = metres + 10 × coins.
+4. Running into something knocks you down and your speed drops back to the start of the
+   current stage, then builds up again with time and coins. Coins above head height need a
+   jump. Three hits and the run ends; every 50 coins wins back a lost life.
+   Score = metres + 10 × coins.
+
+The first three obstacles are always one yellow, one teal and one red, with an on-screen hint
+the first time each colour appears. Pick Kip or Juno on the start screen. Add `?hq` to the URL
+to keep full resolution (the game otherwise lowers it if frames run slow).
 
 All thresholds are in body units (multiples of your torso length / shoulder width), so they work
 for any height and distance. Tune them in `src/platform/motion/thresholds.ts`.

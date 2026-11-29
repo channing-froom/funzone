@@ -113,6 +113,19 @@ export const sfx = {
   gameOver(): void { [7, 4, 0, -5].forEach((s, i) => tone(mtof(67 + s), 0.24, "triangle", 0.08, i * 0.16)); },
   newBest(): void { [0, 4, 7, 12, 16].forEach((s, i) => tone(mtof(72 + s), 0.2, "square", 0.05, i * 0.08)); },
   click(): void { tone(660, 0.05, "triangle", 0.05); },
+  /** Power-up picked up: a rising sweep and a bright chord. */
+  power(kind: "boost" | "smash"): void {
+    noise(0.5, 0.08, "bandpass", 500, 6000, 0, sfxBus, 3);
+    const root = kind === "boost" ? 74 : 69;
+    [0, 7, 12, 16].forEach((s, i) => tone(mtof(root + s), 0.22, "square", 0.05, i * 0.05));
+  },
+  powerEnd(): void { [12, 7, 0].forEach((s, i) => tone(mtof(72 + s), 0.14, "triangle", 0.06, i * 0.07)); },
+  /** An obstacle smashed out of the way. */
+  smash(): void {
+    noise(0.22, 0.18, "lowpass", 3200, 300);
+    tone(220, 0.18, "square", 0.06, 0, sfxBus, 90);
+    tone(1320, 0.08, "triangle", 0.05, 0.03);
+  },
 };
 
 /* ------------------------------------------------------------------ music */
@@ -125,6 +138,8 @@ class Music {
   private step = 0;
   private next = 0;
   level = 0;
+  /** Faster tempo while boosting. */
+  fast = false;
 
   start(): void {
     if (!ctx || this.timer !== null) return;
@@ -136,6 +151,7 @@ class Music {
 
   stop(): void {
     if (this.timer !== null) window.clearInterval(this.timer);
+    this.fast = false;
     this.timer = null;
   }
 
@@ -145,7 +161,7 @@ class Music {
 
   private schedule(): void {
     if (!ctx) return;
-    const sixteenth = 60 / BPM[this.level] / 4;
+    const sixteenth = 60 / (BPM[this.level] * (this.fast ? 1.2 : 1)) / 4;
     while (this.next < ctx.currentTime + 0.12) {
       this.play(this.step, this.next - ctx.currentTime);
       this.next += sixteenth;

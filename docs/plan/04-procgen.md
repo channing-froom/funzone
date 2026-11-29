@@ -27,7 +27,7 @@ art changes never shift the obstacle sequence.
 
 ```ts
 type Action = "jump" | "duck" | "dodge";
-type Kind = "hurdle" | "puddle" | "bump" | "board" | "awning" | "sign" | "branch"
+type Kind = "fence" | "puddle" | "bump" | "board" | "scaffold" | "sign" | "heightbar"
           | "car" | "barrier" | "skip" | "crates";
 interface Slot { kind: Kind; action: Action } // or null = empty
 interface Row  { slots: [Slot|null, Slot|null, Slot|null]; gapAfter: number; route: -1|0|1; coins: boolean[] }
@@ -37,9 +37,9 @@ interface Row  { slots: [Slot|null, Slot|null, Slot|null]; gapAfter: number; rou
 
 | Lane | Pool (weight) |
 |---|---|
-| Left · pavement (duck-heavy) | awning 22, sign 18, board(jump) 20, crates(dodge) 10 |
+| Left · pavement (duck-heavy) | scaffold 22, sign 18, board(jump) 20, crates(dodge) 10 |
 | Centre · road (dodge-heavy) | car 22, barrier 15, bump(jump) 20, sign(duck) 5 |
-| Right · park (jump-heavy) | hurdle 25, puddle 20, branch(duck) 15, skip(dodge) 10 |
+| Right · park (jump-heavy) | fence 25, puddle 20, heightbar(duck) 15, skip(dodge) 10 |
 
 ## Difficulty (`difficulty.ts`)
 

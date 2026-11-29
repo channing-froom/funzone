@@ -60,7 +60,18 @@ phone test script.
 4. Running into something knocks you down and your speed drops back to the start of the
    current stage, then builds up again with time and coins. Coins above head height need a
    jump. Three hits and the run ends; every 50 coins wins back a lost life.
-   Score = metres + 10 × coins.
+   Score = metres + 10 × coins, plus power-up bonuses.
+5. **Power-ups** float over the open lane every 320 m or so (the first after 160 m).
+   Blue **Boost** runs 10 s at 1.6× speed: you smash through anything, the street ahead turns
+   into a coin line, and metres and coins count double. Violet **Smash** lasts 8 s: run into
+   anything to knock it away for +25. A second token while one is running makes it last longer.
+6. **Game over** shows your workout: jumps, slides, sidesteps, active time and a rough kcal
+   estimate (about 8 METs for a 70 kg adult).
+
+Jumps are long and floaty (about a second in the air) and a slide always lasts at least 0.9 s,
+so a clean move clears anything. Obstacles are things you'd find on a street: roadworks fences,
+puddles, speed bumps and sign boards (yellow, jump); scaffolding, hanging signs and height
+barriers (teal, duck); cars, barriers, skips and crates (red, step aside).
 
 The first three obstacles are always one yellow, one teal and one red, with an on-screen hint
 the first time each colour appears. Pick Kip or Juno on the start screen. Add `?hq` to the URL

@@ -75,6 +75,8 @@ export class Runner {
     // jump
     if (this.jumpBuffer > 0) {
       this.jumpBuffer -= dt;
+      // jumping out of a slide cancels it, so the next obstacle never waits on the slide timer
+      if (this.grounded && this.ducking && !this.duckHeld) this.ducking = false;
       if (this.grounded && !this.ducking) {
         this.vy = CFG.jumpVel;
         this.jumpBuffer = 0;

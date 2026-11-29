@@ -20,8 +20,8 @@ const STEP = 1 / 120;
 const HIT_STOP_MS = 75;
 
 const KIND_NAME: Record<Kind, string> = {
-  hurdle: "a hurdle", puddle: "a puddle", bump: "a speed bump", board: "a sign board",
-  awning: "an awning", sign: "a hanging sign", branch: "a branch",
+  fence: "a roadworks fence", puddle: "a puddle", bump: "a speed bump", board: "a sign board",
+  scaffold: "scaffolding", sign: "a hanging sign", heightbar: "a height barrier",
   car: "a car", barrier: "a barrier", skip: "a skip", crates: "a stack of crates",
 };
 const HINT: Record<Action, { text: string; glyph: string }> = {
@@ -167,13 +167,16 @@ export class App {
     g.onStage = (stage, i) => {
       sfx.stage();
       music.level = Math.min(3, i);
-      const b = $("banner");
-      b.hidden = true;
-      void b.offsetWidth;
-      b.textContent = stage.toUpperCase();
-      b.hidden = false;
-      window.setTimeout(() => (b.hidden = true), 1650);
+      this.showBanner(stage.toUpperCase());
     };
+    g.onPower = (p) => {
+      sfx.power(p);
+      navigator.vibrate?.([40, 30, 40]);
+      if (p === "boost") music.fast = true;
+      this.showBanner(p === "boost" ? "BOOST!" : "SMASH!", p);
+    };
+    g.onPowerEnd = () => { sfx.powerEnd(); music.fast = false; };
+    g.onSmash = () => { sfx.smash(); navigator.vibrate?.(30); };
     g.onHint = (a) => {
       sfx.hint();
       const h = $("hint");
@@ -186,6 +189,19 @@ export class App {
       window.setTimeout(() => (h.hidden = true), 1850);
     };
   }
+
+  /** Big word across the middle of the screen (stage names, power-ups). */
+  private showBanner(text: string, cls = ""): void {
+    const b = $("banner");
+    b.hidden = true;
+    void b.offsetWidth;
+    b.className = `banner ${cls}`;
+    b.textContent = text;
+    b.hidden = false;
+    clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => (b.hidden = true), 1650);
+  }
+  private bannerTimer = 0;
 
   /** A coin flies from where it was picked up to the HUD counter. */
   private flyCoin(from: { x: number; y: number }): void {
@@ -330,6 +346,12 @@ export class App {
     rb.textContent = "";
     rb.className = "note";
     const hit = this.game.lastHit;
+    const w = s.workout;
+    $("wJumps").textContent = String(w.jumps);
+    $("wSlides").textContent = String(w.slides);
+    $("wSteps").textContent = String(w.sidesteps);
+    $("wTime").textContent = `${Math.floor(w.activeS / 60)}:${String(Math.floor(w.activeS % 60)).padStart(2, "0")}`;
+    $("wKcal").textContent = String(w.kcal);
     $("rTip").textContent = hit ? `Hit ${KIND_NAME[hit]}. ${ACTION_TIP[KINDS[hit].action]}.` : "";
     // count the results up
     const t0 = performance.now(), dur = 900;
@@ -475,6 +497,18 @@ export class App {
       $("hudLives").innerHTML = Array.from({ length: 3 }, (_, i) => `<i class="${i < s.lives ? "on" : ""} ${i === changed ? cls : ""}"></i>`).join("");
       this.shownLives = s.lives;
     }
+    const g = this.game, pw = $("hudPower");
+    if (g.power) {
+      if (pw.hidden || !pw.classList.contains(g.power)) {
+        pw.className = `power ${g.power}`;
+        $("hudPowerIcon").textContent = g.power === "boost" ? "»" : "✸";
+        $("hudPowerName").textContent = g.power === "boost" ? "Boost" : "Smash";
+        pw.hidden = false;
+      }
+      const k = g.powerTotal > 0 ? g.powerLeft / g.powerTotal : 0;
+      pw.style.setProperty("--k", k.toFixed(3));
+      pw.classList.toggle("low", g.powerLeft < 2);
+    } else if (!pw.hidden) pw.hidden = true;
     const dots = $("laneDots").children;
     for (let i = 0; i < 3; i++) dots[i].classList.toggle("on", this.game.runner.lane === i - 1);
     if (this.useCamera) {

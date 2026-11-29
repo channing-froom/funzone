@@ -58,14 +58,23 @@ function pineTier(r, h, seed) {
 }
 const LEAF = ["#3F8F3C", "#5DB54A", "#86CC55"];
 const PROP = {
-  hurdle() {
+  fence() {
+    /* Low roadworks barrier: yellow board with black chevrons on two splayed feet. */
     const g = G();
     for (const s of [1, -1]) {
-      g.add(M(rbox(0.1, 0.62, 0.1, 0.03), C.post, { p: [s * 0.75, 0.31, 0] }));
-      g.add(M(rbox(0.12, 0.06, 0.48, 0.025), C.stripe, { p: [s * 0.75, 0.03, 0] }));
+      g.add(M(rbox(0.09, 0.6, 0.09, 0.03), C.post, { p: [s * 0.78, 0.3, 0] }));
+      for (const t of [1, -1]) g.add(M(rbox(0.08, 0.06, 0.34, 0.02), C.stripe, { p: [s * 0.78, 0.03, t * 0.12], r: [t * 0.35, 0, 0] }));
+      g.add(M(cyl(0.035, 0.035, 0.08, 10), C.stripe, { p: [s * 0.78, 0.64, 0] }));
     }
-    g.add(M(rbox(1.6, 0.2, 0.1, 0.045), C.jump, { p: [0, 0.5, 0] }));
-    for (const x of [-0.5, -0.1, 0.3, 0.7]) g.add(M(rbox(0.14, 0.204, 0.104, 0.04), C.stripe, { p: [x - 0.1, 0.5, 0], outline: false }));
+    g.add(M(rbox(1.7, 0.26, 0.07, 0.03), C.jump, { p: [0, 0.46, 0] }));
+    g.add(M(rbox(1.7, 0.1, 0.06, 0.02), C.jump, { p: [0, 0.16, 0] }));
+    for (let i = 0; i < 5; i++) for (const z of [0.038, -0.038]) {
+      const x = -0.64 + i * 0.32;
+      // sideways chevrons, like a real roadworks board
+      g.add(M(rbox(0.06, 0.15, 0.01, 0.005), C.stripe, { p: [x, 0.5, z], r: [0, 0, 0.8], outline: false }));
+      g.add(M(rbox(0.06, 0.15, 0.01, 0.005), C.stripe, { p: [x, 0.42, z], r: [0, 0, -0.8], outline: false }));
+    }
+    g.add(M(sph(0.06, 14, 10), "#FF8A3D", { emissive: "#7A2A00", p: [0.78, 0.72, 0] }));
     return g;
   },
   puddle() {
@@ -102,14 +111,18 @@ const PROP = {
     }
     return g;
   },
-  awning() {
-    const g = G();
-    for (const s of [1, -1]) g.add(M(rbox(0.08, 1.42, 0.08, 0.03), C.post, { p: [s * 0.86, 0.71, 0.42] }));
-    const canopy = G(); canopy.position.set(0, 1.62, 0); canopy.rotation.x = 0.32; g.add(canopy);
-    canopy.add(M(rbox(1.92, 0.07, 1.0, 0.03), C.duck));
-    for (let i = 0; i < 4; i++) canopy.add(M(rbox(0.2, 0.074, 1.0, 0.02), C.white, { p: [-0.66 + i * 0.44, 0, 0], outline: false }));
-    g.add(M(rbox(1.94, 0.2, 0.05, 0.02), C.duck, { p: [0, 1.4, 0.47] }));
-    for (let i = 0; i < 7; i++) g.add(M(sph(0.135, 18, 10), i % 2 ? C.white : C.duck, { p: [-0.81 + i * 0.27, 1.3, 0.47], s: [1, 0.62, 0.3] }));
+  scaffold() {
+    /* Scaffolding over the pavement: grey tube frame, plank deck at head height, teal safety mesh above. */
+    const g = G(), tube = (len, p, r) => g.add(M(cyl(0.04, 0.04, len, 10), C.post, { p, r }));
+    for (const x of [0.92, -0.92]) for (const z of [0.45, -0.45]) tube(2.62, [x, 1.31, z]);
+    for (const y of [1.36, 2.55]) for (const z of [0.45, -0.45]) tube(1.9, [0, y, z], [0, 0, PI / 2]);
+    for (const x of [0.92, -0.92]) for (const y of [1.36, 2.55]) tube(0.96, [x, y, 0], [PI / 2, 0, 0]);
+    for (const x of [0.92, -0.92]) g.add(M(rbox(0.22, 0.03, 0.22, 0.01), C.stripe, { p: [x, 0.015, 0.45] }), M(rbox(0.22, 0.03, 0.22, 0.01), C.stripe, { p: [x, 0.015, -0.45] }));
+    for (let i = 0; i < 4; i++) g.add(M(rbox(1.96, 0.06, 0.23, 0.015), i % 2 ? C.wood : C.woodDark, { p: [0, 1.43, -0.36 + i * 0.24] }));
+    g.add(M(rbox(1.96, 0.16, 0.04, 0.015), C.duck, { p: [0, 1.32, 0.5] }));
+    g.add(M(rbox(1.9, 0.95, 0.03, 0.01), C.duck, { p: [0, 1.98, 0.48] }));
+    for (let i = 0; i < 6; i++) g.add(M(rbox(0.03, 0.95, 0.034, 0.005), shade(C.duck, -0.16), { p: [-0.8 + i * 0.32, 1.98, 0.48], outline: false }));
+    g.add(M(rbox(1.9, 0.05, 0.034, 0.005), C.white, { p: [0, 1.6, 0.485], outline: false }));
     return g;
   },
   sign() {
@@ -125,13 +138,20 @@ const PROP = {
     }
     return g;
   },
-  branch() {
+  heightbar() {
+    /* Car-park height barrier: posts, top beam and a striped bar hung on chains at head height. */
     const g = G();
-    g.add(M(cap(0.16, 2.0), C.wood, { p: [1.12, 1.15, 0] }));
-    g.add(M(cap(0.09, 1.8), C.wood, { p: [0.15, 1.5, 0], r: [0, 0, PI / 2 + 0.06] }));
-    g.add(M(cap(0.05, 0.4), C.wood, { p: [-0.35, 1.62, 0.08], r: [0.4, 0, 0.9] }));
-    const leaves = [[-0.65, 1.5, 0.05, 0.3], [-0.2, 1.58, -0.08, 0.26], [0.25, 1.52, 0.1, 0.27], [-0.4, 1.78, 0.1, 0.2], [0.55, 1.62, -0.05, 0.22]];
-    leaves.forEach(([x, y, z, r], i) => g.add(M(sph(r, 18, 12), i % 2 ? shade(C.duck, 0.1) : C.duck, { p: [x, y, z], s: [1.2, 0.85, 1] })));
+    for (const s of [1, -1]) {
+      g.add(M(rbox(0.12, 2.5, 0.12, 0.03), C.post, { p: [s * 1.0, 1.25, 0] }));
+      g.add(M(rbox(0.3, 0.06, 0.3, 0.02), C.stripe, { p: [s * 1.0, 0.03, 0] }));
+    }
+    g.add(M(rbox(2.2, 0.12, 0.12, 0.03), C.post, { p: [0, 2.46, 0] }));
+    g.add(stripeBand(1.86, 7, 0.09, 0, C.duck, C.white)); g.children[g.children.length - 1].position.y = 1.3;
+    for (const x of [-0.6, 0.6]) {
+      for (let i = 0; i < 8; i++) g.add(M(tor(0.035, 0.01, 6, 10), C.stripe, { p: [x, 1.42 + i * 0.12, 0], r: [0, i % 2 ? PI / 2 : 0, PI / 2], outline: false }));
+    }
+    g.add(M(rbox(0.6, 0.28, 0.03, 0.02), C.white, { p: [0, 2.2, 0.07] }));
+    g.add(M(rbox(0.5, 0.06, 0.01, 0.01), C.duck, { p: [0, 2.2, 0.09], outline: false }));
     return g;
   },
   car() {
@@ -343,7 +363,7 @@ function building(w, h, d, col, seed = 1) {
 const BUILDING_COLOURS = ["#E8B4A0", "#9DB4E0", "#C7B5E8", "#B9C2CF", "#F2C9A0", "#A9D3C2"];
 const TREES = ["treeRound", "treeBirch", "treePine", "treeBlossom", "treeCypress", "treePalm"];
 const LOW = ["bush", "grass", "flowers", "topiary", "planter"];
-const OBSTACLES = ["hurdle", "puddle", "bump", "board", "awning", "sign", "branch", "car", "barrier", "skip", "crates"];
+const OBSTACLES = ["fence", "puddle", "bump", "board", "scaffold", "sign", "heightbar", "car", "barrier", "skip", "crates"];
 
 const baked = new Map();
 /** A pooled-friendly copy of a prop; the heavy geometry is built and merged once per kind. */

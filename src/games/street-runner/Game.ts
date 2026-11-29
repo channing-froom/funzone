@@ -1,12 +1,21 @@
 import type * as THREE from "three";
 import type { MotionEvent } from "../../platform/motion/events";
 import { collects, lanesOverlapped, hits } from "./collision";
-import { CFG, KINDS, type Action, type Kind } from "./config";
+import { CFG, KINDS, type Action, type Kind, type Power } from "./config";
 import { difficultyAt, stageIndex, stageStart, type Difficulty } from "./difficulty";
 import { StreetGenerator, actionOf } from "./generator";
 import { createRng } from "../../platform/rng";
 import { Runner } from "./Runner";
 import { World, type CoinView } from "./World";
+import { laneX } from "./config";
+
+/**
+ * A rough calorie estimate: about 8 METs of running in place for a 70 kg adult
+ * (≈ 9.8 kcal a minute), plus a little for each jump, slide and sidestep.
+ */
+export function estimateKcal(w: { jumps: number; slides: number; sidesteps: number; activeS: number }): number {
+  return Math.round((w.activeS / 60) * 9.8 + w.jumps * 0.35 + w.slides * 0.3 + w.sidesteps * 0.1);
+}
 
 interface ObstacleItem {
   kind: Kind;
@@ -25,6 +34,25 @@ interface CoinItem extends CoinView {
   y: number;
 }
 
+interface TokenItem {
+  power: Power;
+  lane: number;
+  d: number;
+  /** Seconds since it was picked up (-1 = waiting on the street). */
+  takenT: number;
+}
+
+/** Body movement over one run, for the workout summary. */
+export interface WorkoutStats {
+  jumps: number;
+  slides: number;
+  sidesteps: number;
+  /** Seconds spent running (not counting time knocked down). */
+  activeS: number;
+  /** A rough estimate for an adult; shown with a "≈". */
+  kcal: number;
+}
+
 export interface RunStats {
   distance: number;
   coins: number;
@@ -33,6 +61,8 @@ export interface RunStats {
   stage: Difficulty["stage"];
   speed: number;
   seed: number;
+  smashed: number;
+  workout: WorkoutStats;
 }
 
 export interface CoinEvent {
@@ -69,6 +99,19 @@ export class StreetRunnerGame {
   private stage = 0;
   private hinted = new Set<Action>();
   private lastLane = 0;
+  private token: TokenItem | null = null;
+  private nextPowerD = CFG.powerFirstM;
+  /** The power-up running now, its seconds left and its full length (for the HUD ring). */
+  power: Power | null = null;
+  powerLeft = 0;
+  powerTotal = 0;
+  /** Rows the boost turns into coin lines are those reached before this distance. */
+  private boostToD = -1;
+  /** Score on top of distance + coins: boost doubles both, smashes add a bonus each. */
+  private bonus = 0;
+  smashed = 0;
+  private wasDucking = false;
+  readonly workout = { jumps: 0, slides: 0, sidesteps: 0, activeS: 0 };
 
   onHit?: (kind: Kind) => void;
   onCoin?: (e: CoinEvent) => void;
@@ -79,6 +122,9 @@ export class StreetRunnerGame {
   onLaneChange?: () => void;
   onStage?: (stage: Difficulty["stage"], index: number) => void;
   onHint?: (action: Action) => void;
+  onPower?: (power: Power) => void;
+  onPowerEnd?: (power: Power) => void;
+  onSmash?: (kind: Kind) => void;
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.world = new World(renderer);
@@ -103,6 +149,15 @@ export class StreetRunnerGame {
     this.stage = 0;
     this.hinted.clear();
     this.lastLane = 0;
+    this.token = null;
+    this.nextPowerD = CFG.powerFirstM;
+    this.power = null;
+    this.powerLeft = this.powerTotal = 0;
+    this.boostToD = -1;
+    this.bonus = 0;
+    this.smashed = 0;
+    this.wasDucking = false;
+    Object.assign(this.workout, { jumps: 0, slides: 0, sidesteps: 0, activeS: 0 });
     this.nextD = 25; // a short clear run-up
     this.fill();
     this.running = true;
@@ -145,11 +200,45 @@ export class StreetRunnerGame {
       distance: Math.floor(this.dist),
       coins: this.coinCount,
       lives: this.lives,
-      score: Math.floor(this.dist) + this.coinCount * CFG.coinValue,
+      score: Math.floor(this.dist + this.bonus) + this.coinCount * CFG.coinValue,
       stage: d.stage,
       speed: this.speed,
       seed: this.seed,
+      smashed: this.smashed,
+      workout: { ...this.workout, kcal: estimateKcal(this.workout) },
     };
+  }
+
+  /** The boost speed multiplier right now: full for most of it, easing back over the last 2 s. */
+  private get boostMul(): number {
+    if (this.power !== "boost") return 1;
+    const k = Math.min(1, this.powerLeft / 2);
+    return 1 + (CFG.boostMul - 1) * k;
+  }
+
+  private startPower(p: Power): void {
+    if (this.power) {
+      // a second token while powered up stretches the one you have
+      const add = this.power === "boost" ? CFG.boostS : CFG.smashS;
+      this.powerLeft += add;
+      this.powerTotal = this.powerLeft;
+    } else {
+      this.power = p;
+      this.powerLeft = this.powerTotal = p === "boost" ? CFG.boostS : CFG.smashS;
+    }
+    if (this.power === "boost") this.boostToD = this.dist + this.difficulty.speed * CFG.boostMul * (this.powerLeft - 1);
+    this.world.powerFx(this.runner.x, this.power);
+    this.onPower?.(this.power);
+  }
+
+  private endPower(): void {
+    const p = this.power!;
+    this.power = null;
+    this.powerLeft = this.powerTotal = 0;
+    this.boostToD = -1;
+    // a moment of cover to get your bearings after the rush
+    if (p === "boost") this.runner.ghost = Math.max(this.runner.ghost, 1);
+    this.onPowerEnd?.(p);
   }
 
   private addCoin(lane: number, d: number, y: number): void {
@@ -170,6 +259,17 @@ export class StreetRunnerGame {
         // a short, spaced-out trail through the breather
         for (const k of [0.3, 0.55, 0.8]) this.addCoin(route, prevD + row.gap * k, CFG.coinGroundY);
         continue;
+      }
+      // boosting: the street ahead turns into a coin river along the route
+      if (this.boostToD > 0 && d < this.boostToD) {
+        for (const k of [0.25, 0.5, 0.75, 1]) this.addCoin(route, prevD + row.gap * k, CFG.coinGroundY);
+        continue;
+      }
+      // power-up tokens sit on the open route lane, never in the tutorial
+      if (!this.token && d >= this.nextPowerD && !this.gen.inTutorial && !row.slots[route]) {
+        const power: Power = this.coinRng() < 0.5 ? "boost" : "smash";
+        this.token = { power, lane: route, d, takenT: -1 };
+        this.nextPowerD = d + CFG.powerEveryM;
       }
       row.slots.forEach((kind, l) => {
         if (!kind) return;
@@ -208,19 +308,27 @@ export class StreetRunnerGame {
     const r = this.runner;
     if (!r.falling) this.pace += dt;
     // ease toward the target speed: a sharp stop when you go down, a quick pick-up after
-    const target = r.falling ? 0 : this.difficulty.speed;
+    const target = r.falling ? 0 : this.difficulty.speed * this.boostMul;
     const rate = r.falling ? 9 : 2.5;
     this.curSpeed += (target - this.curSpeed) * Math.min(dt * rate, 1);
     const speed = this.curSpeed;
     this.dist += speed * dt;
+    if (this.power === "boost") this.bonus += speed * dt; // distance counts double
     r.update(dt, speed);
+    if (!r.falling) this.workout.activeS += dt;
+    if (r.ducking && !this.wasDucking) this.workout.slides++;
+    this.wasDucking = r.ducking;
+    if (this.power) {
+      this.powerLeft -= dt;
+      if (this.powerLeft <= 0) this.endPower();
+    }
     this.fill();
 
     // body events for sound and effects
-    if (r.tookOff) { r.tookOff = false; this.onJump?.(); }
+    if (r.tookOff) { r.tookOff = false; this.workout.jumps++; this.onJump?.(); }
     if (r.landed) { r.landed = false; this.world.landFx(r.x); this.onLand?.(); }
     if (r.stepped) { r.stepped = false; this.onStep?.(); }
-    if (r.lane !== this.lastLane) { this.lastLane = r.lane; if (!r.falling) this.onLaneChange?.(); }
+    if (r.lane !== this.lastLane) { this.lastLane = r.lane; if (!r.falling) { this.workout.sidesteps++; this.onLaneChange?.(); } }
 
     const stage = stageIndex(this.pace);
     if (stage !== this.stage) {
@@ -231,9 +339,22 @@ export class StreetRunnerGame {
     const box = { x: r.x, bottom: r.y, top: r.y + r.height };
     const lanes = lanesOverlapped(r.x);
 
-    if (!r.falling && r.ghost <= 0) {
+    if (!r.falling && (r.ghost <= 0 || this.power)) {
       for (const o of this.obstacles) {
         if (o.hit || !lanes.includes(o.lane)) continue;
+        if (this.power && hits(o.kind, this.dist - o.d, box)) {
+          // powered up: anything in your lane goes flying, and you keep running
+          o.hit = true;
+          o.knockT = 0;
+          o.dir = r.x < laneX(o.lane - 1) ? 1 : -1;
+          if (o.lane === 1 && Math.abs(r.x - laneX(0)) < 0.3) o.dir = this.smashed % 2 ? 1 : -1;
+          this.smashed++;
+          this.bonus += CFG.smashBonus;
+          this.world.smashFx(laneX(o.lane - 1), KINDS[o.kind].action);
+          this.onSmash?.(o.kind);
+          continue;
+        }
+        if (r.ghost > 0) continue;
         if (hits(o.kind, this.dist - o.d, box)) {
           o.hit = true;
           o.knockT = 0;
@@ -270,6 +391,7 @@ export class StreetRunnerGame {
           c.taken = true;
           c.takenT = 0;
           this.coinCount++;
+          if (this.power === "boost") this.bonus += CFG.coinValue; // coins count double too
           this.pace += CFG.coinPace;
           this.combo = this.time - this.lastCoinT < CFG.comboS ? this.combo + 1 : 1;
           this.lastCoinT = this.time;
@@ -283,6 +405,16 @@ export class StreetRunnerGame {
       }
     }
     for (const c of this.coins) if (c.takenT >= 0) c.takenT += dt;
+
+    const tk = this.token;
+    if (tk) {
+      if (tk.takenT >= 0) tk.takenT += dt;
+      else if (!r.falling && lanes.includes(tk.lane) && Math.abs(this.dist - tk.d) < 0.8) {
+        tk.takenT = 0;
+        this.startPower(tk.power);
+      }
+      if (tk.takenT > 0.4 || tk.d < this.dist - 12) this.token = null;
+    }
 
     // recycle what is behind the camera
     const behind = this.dist - 12;
@@ -300,6 +432,10 @@ export class StreetRunnerGame {
       if (o.knockT >= 0) this.world.knock(o.obj, o.knockT, o.dir);
     }
     this.world.drawCoins(this.coins, this.dist, this.time);
+    const tk = this.token;
+    this.world.drawToken(tk ? tk.power : null, tk ? tk.lane - 1 : 0, tk ? tk.d : 0, this.dist, this.time, tk ? tk.takenT : -1);
+    this.world.power = this.power;
+    this.world.powerLeft = this.powerTotal > 0 ? this.powerLeft / this.powerTotal : 0;
     this.world.update(dt, this.dist, this.runner, this.time, this.curSpeed, this.stage);
     this.world.render();
   }

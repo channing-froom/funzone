@@ -21,6 +21,7 @@
       </div>
       <div class="hud-mid">
         <div class="pill"><div id="laneDots" class="lanes"><i></i><i class="on"></i><i></i></div><span id="hudStage" class="stage">Warm-up</span></div>
+        <div id="hudPower" class="power" hidden><i id="hudPowerIcon"></i><b id="hudPowerName"></b></div>
       </div>
       <div class="hud-right">
         <canvas id="preview" width="160" height="120"></canvas>
@@ -114,6 +115,16 @@
           <div><span>Distance</span><b id="rDist">0 m</b></div>
           <div><span>Coins</span><b id="rCoins">0</b></div>
           <div><span>Score</span><b id="rScore">0</b></div>
+        </div>
+        <div class="workout" aria-label="Workout">
+          <h3>Your workout</h3>
+          <div class="wk">
+            <div><b id="wJumps">0</b><span>jumps</span></div>
+            <div><b id="wSlides">0</b><span>slides</span></div>
+            <div><b id="wSteps">0</b><span>sidesteps</span></div>
+            <div><b id="wTime">0:00</b><span>active</span></div>
+            <div><b id="wKcal">0</b><span>≈ kcal</span></div>
+          </div>
         </div>
         <p id="rBest" class="note"></p>
         <p id="rTip" class="tip"></p>

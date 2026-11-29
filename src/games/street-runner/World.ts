@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { CFG, KINDS, type Action, type Kind, laneX } from "./config";
+import { CFG, KINDS, type Action, type Kind, type Power, laneX } from "./config";
 import type { Runner } from "./Runner";
 import { VrmRunner } from "./art/VrmRunner";
 import { runnerPose } from "./art/runnerPose";
 import { RUNNERS, buildRunner, poseRunner, standPose } from "./art/runnerModel";
 import { make, STREET } from "./art/props";
-import { makeLit } from "./art/kit";
+import { makeLit, M, tor } from "./art/kit";
 import { bendTree, bendUniforms, curveAt } from "./art/curve";
 import { Sky } from "./art/sky";
 import { CHUNK_LEN, buildScenery, groundTexture, type Chunk } from "./art/scenery";
@@ -69,8 +69,8 @@ function fallAngle(t: number): number {
 const ACTION_COLOR: Record<Action, string> = { jump: "#FFC21A", duck: "#19B3B8", dodge: "#E5484D" };
 /** Visual top of each obstacle (m), for placing its action icon above it. */
 const TOP: Record<Kind, number> = {
-  hurdle: 0.62, puddle: 0.4, bump: 0.42, board: 0.8,
-  awning: 2.3, sign: 2.4, branch: 2.2,
+  fence: 0.75, puddle: 0.4, bump: 0.42, board: 0.8,
+  scaffold: 2.75, sign: 2.4, heightbar: 2.7,
   car: 1.45, barrier: 1.25, skip: 1.45, crates: 1.55,
 };
 
@@ -87,6 +87,30 @@ function iconTexture(action: Action): THREE.CanvasTexture {
   if (action === "jump") poly([[64, 24], [100, 62], [78, 62], [78, 102], [50, 102], [50, 62], [28, 62]]);
   else if (action === "duck") poly([[64, 104], [100, 66], [78, 66], [78, 26], [50, 26], [50, 66], [28, 66]]);
   else poly([[18, 64], [44, 38], [44, 54], [84, 54], [84, 38], [110, 64], [84, 90], [84, 74], [44, 74], [44, 90]]);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export const POWER_COLOR: Record<Power, string> = { boost: "#2F8CFF", smash: "#9B5CFF" };
+
+/** Token face: a chevron "go faster" for boost, a burst star for smash. */
+function tokenTexture(power: Power): THREE.CanvasTexture {
+  const S = 128, c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 4, 0, Math.PI * 2);
+  g.fillStyle = POWER_COLOR[power]; g.fill();
+  g.fillStyle = "#FFFFFF"; g.strokeStyle = "#152232"; g.lineWidth = 4; g.lineJoin = "round";
+  const poly = (pts: number[][]) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.stroke(); g.fill(); };
+  if (power === "boost") {
+    poly([[36, 96], [36, 74], [64, 50], [92, 74], [92, 96], [64, 72]]);
+    poly([[36, 66], [36, 44], [64, 20], [92, 44], [92, 66], [64, 42]]);
+  } else {
+    const pts: number[][] = [];
+    for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2 - Math.PI / 2, r = i % 2 ? 22 : 46; pts.push([64 + Math.cos(a) * r, 64 + Math.sin(a) * r]); }
+    poly(pts);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -220,12 +244,18 @@ export class World {
   private iconTex = new Map<Action, THREE.Texture>();
   private coinParts: THREE.InstancedMesh[] = [];
   private coinShadows: THREE.InstancedMesh;
+  private tokens = new Map<Power, THREE.Group>();
+  /** Active power-up and how much of it is left (0..1), set by the game each frame for the runner glow. */
+  power: Power | null = null;
+  powerLeft = 0;
   private mode: Mode = "menu";
   private modeT = 0;
   private fromCam = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
   private lookAt = new THREE.Vector3();
   private tmp = new THREE.Vector3();
   private dustT = 0;
+  private trailT = 0;
+  private tmpCol = new THREE.Color();
   private headPos = new THREE.Vector3();
   private menuCam = { pos: new THREE.Vector3(2.9, 1.4, -2.9), look: new THREE.Vector3(0, 1.0, 0) };
   /** On wide screens the menu card sits on the left, so frame the runner right of centre. */
@@ -452,6 +482,61 @@ export class World {
     }
   }
 
+  /** A floating power-up token: spinning badge, light column and a ring on the street. */
+  private buildToken(power: Power): THREE.Group {
+    const g = new THREE.Group(), col = POWER_COLOR[power];
+    const spin = new THREE.Group();
+    spin.position.y = CFG.tokenY;
+    g.add(spin);
+    spin.add(M(tor(0.44, 0.07, 40, 10), col, { emissive: col }));
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.42, 40), new THREE.MeshBasicMaterial({ map: tokenTexture(power), side: THREE.DoubleSide }));
+    spin.add(face);
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.55, 7, 24, 1, true).translate(0, 3.5, 0),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    );
+    g.add(beam);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.95, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.7, depthWrite: false }));
+    ring.position.y = 0.03;
+    g.add(ring);
+    g.userData = { spin, ring };
+    g.traverse((o) => (o.frustumCulled = false));
+    return bent(g);
+  }
+
+  /** Show (or hide, with power null) the one token on the street; taken tokens pop and vanish. */
+  drawToken(power: Power | null, lane: number, d: number, dist: number, time: number, takenT: number): void {
+    for (const [p, g] of this.tokens) if (p !== power) g.visible = false;
+    if (!power) return;
+    let g = this.tokens.get(power);
+    if (!g) {
+      g = this.buildToken(power);
+      this.tokens.set(power, g);
+      this.scene.add(g);
+    }
+    const k = takenT >= 0 ? takenT / 0.3 : 0;
+    g.visible = k < 1;
+    g.position.set(laneX(lane), 0, -(d - dist));
+    const spin = g.userData.spin as THREE.Object3D;
+    spin.rotation.y = time * 3.2;
+    spin.position.y = CFG.tokenY + Math.sin(time * 4) * 0.12 + k * 1.2;
+    spin.scale.setScalar(1 + k * 0.8);
+    (g.userData.ring as THREE.Object3D).scale.setScalar(1 + 0.12 * Math.sin(time * 6));
+  }
+
+  /** Burst of the token's colour around the runner when a power starts. */
+  powerFx(x: number, power: Power): void {
+    this.fx.burst(x, 1.0, -0.2, { color: POWER_COLOR[power], count: 22, speed: 4, up: 2.5, life: 0.6, gravity: 2, size: 0.18 });
+    this.fx.burst(x, 1.0, -0.2, { color: "#FFFFFF", count: 10, speed: 3, up: 2, life: 0.4, gravity: 0, size: 0.14 });
+  }
+
+  /** An obstacle smashed out of the way while powered up: a punchy burst, a little shake, no flash. */
+  smashFx(x: number, action: Action): void {
+    this.shake = Math.max(this.shake, 0.22);
+    this.fx.burst(x, 0.9, -0.8, { color: ACTION_COLOR[action], count: 14, speed: 4.5, up: 3, life: 0.5, gravity: 8, size: 0.16 });
+    this.fx.burst(x, 1.0, -0.8, { color: "#FFFFFF", count: 8, speed: 5, up: 2, life: 0.3, gravity: 2, size: 0.12 });
+  }
+
   /** Knocked-aside obstacle: tumbles off the lane and shrinks away. */
   knock(obj: THREE.Object3D, t: number, dir: number): void {
     const u = obj.userData, body = u.body as THREE.Object3D;
@@ -612,7 +697,19 @@ export class World {
     for (const h of this.rigMats.hulls) h.visible = !ghost;
     // hit flash
     this.flash = Math.max(0, this.flash - dt * 3.5);
-    this.rigMats.lit.emissive.setRGB(this.flash * 0.9, this.flash * 0.15, this.flash * 0.15);
+    const em = this.rigMats.lit.emissive.setRGB(this.flash * 0.9, this.flash * 0.15, this.flash * 0.15);
+    if (playing && this.power) {
+      // powered up: a pulsing glow in the token colour, blinking as it runs out
+      const blink = this.powerLeft < 0.2 ? 0.5 + 0.5 * Math.sign(Math.sin(time * 18)) : 1;
+      const k = (0.32 + 0.12 * Math.sin(time * 9)) * blink;
+      this.tmpCol.set(POWER_COLOR[this.power]);
+      em.r += this.tmpCol.r * k; em.g += this.tmpCol.g * k; em.b += this.tmpCol.b * k;
+      this.trailT -= dt;
+      if (this.trailT <= 0 && !runner.falling) {
+        this.trailT = 0.04;
+        this.fx.burst(runner.x, 0.5 + runner.y + 0.6 * (1 + Math.sin(time * 37)), 0.4, { color: POWER_COLOR[this.power], count: 1, speed: 0.6, up: 0.4, life: 0.4, gravity: 0, size: 0.16, back: speed * 0.7 });
+      }
+    }
 
     // dust while sliding
     this.dustT -= dt;

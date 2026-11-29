@@ -13,6 +13,9 @@ export interface Row {
   rest: boolean;
 }
 
+/** Time in the air for a full jump. */
+const JUMP_AIR_S = (2 * CFG.jumpVel) / CFG.gravity;
+
 export const actionOf = (k: Kind | null): Action | null => (k ? KINDS[k].action : null);
 
 /**
@@ -38,7 +41,7 @@ export class StreetGenerator {
     this.restAt = this.rng.range(8, 12);
     this.script = tutorial
       ? [
-          { slots: [null, "hurdle", null], route: 1 },
+          { slots: [null, "fence", null], route: 1 },
           { slots: [null, "sign", null], route: 1 },
           { slots: [null, "barrier", null], route: 2 },
         ]
@@ -139,6 +142,8 @@ export class StreetGenerator {
     // R4 · spacing grows with speed; R5 · standing up from a duck takes time
     let gap = Math.max(CFG.rowLen, d.speed * d.reaction);
     if (this.lastRouteAction === "duck" && act === "jump") gap += d.speed * 0.3;
+    // a long jump needs room to land before the next row
+    if (this.lastRouteAction === "jump") gap = Math.max(gap, d.speed * (JUMP_AIR_S + 0.35));
     if (route !== this.lastRoute) gap = Math.max(gap, d.speed * 0.7);
 
     if (act) {

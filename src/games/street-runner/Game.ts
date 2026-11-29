@@ -14,8 +14,8 @@ import { laneX } from "./config";
  * A rough calorie estimate: about 8 METs of running in place for a 70 kg adult
  * (≈ 9.8 kcal a minute), plus a little for each jump, slide and sidestep.
  */
-export function estimateKcal(w: { jumps: number; slides: number; sidesteps: number; activeS: number }): number {
-  return Math.round((w.activeS / 60) * 9.8 + w.jumps * 0.35 + w.slides * 0.3 + w.sidesteps * 0.1);
+export function estimateKcal(w: { jumps: number; slides: number; sidesteps: number; activeS: number; reaches?: number; punches?: number }): number {
+  return Math.round((w.activeS / 60) * 9.8 + w.jumps * 0.35 + w.slides * 0.3 + w.sidesteps * 0.1 + (w.reaches ?? 0) * 0.1 + (w.punches ?? 0) * 0.1);
 }
 
 interface ObstacleItem {
@@ -40,6 +40,13 @@ interface CoinItem extends CoinView {
   y: number;
 }
 
+interface RingItem {
+  lane: number;
+  d: number;
+  /** Seconds since it was grabbed (-1 = waiting). */
+  takenT: number;
+}
+
 interface TokenItem {
   power: Power;
   lane: number;
@@ -53,6 +60,8 @@ export interface WorkoutStats {
   jumps: number;
   slides: number;
   sidesteps: number;
+  reaches: number;
+  punches: number;
   /** Seconds spent running (not counting time knocked down). */
   activeS: number;
   /** A rough estimate for an adult; shown with a "≈". */
@@ -121,7 +130,12 @@ export class StreetRunnerGame {
   /** Score on top of distance + coins: boost doubles both, smashes add a bonus each. */
   private bonus = 0;
   smashed = 0;
-  readonly workout = { jumps: 0, slides: 0, sidesteps: 0, activeS: 0 };
+  readonly workout = { jumps: 0, slides: 0, sidesteps: 0, activeS: 0, reaches: 0, punches: 0 };
+  private rings: RingItem[] = [];
+  /** Running in place: latest steps a minute, when it arrived, and the smoothed speed multiplier. */
+  spm = 0;
+  private cadenceAt = -10;
+  effort = 1;
   private slideCounted = false;
   /** Timed workout length (s); 0 = endless run with lives. */
   lengthS = 0;
@@ -148,6 +162,8 @@ export class StreetRunnerGame {
   onPerfect?: (run: number) => void;
   onDoubleCoins?: () => void;
   onTokenSeen?: (power: Power) => void;
+  onRing?: (e: CoinEvent) => void;
+  onPunch?: () => void;
   /** A hit that cost no life (warm-up grace or workout mode). */
   onStumble?: (kind: Kind, penalty: number) => void;
 
@@ -187,7 +203,11 @@ export class StreetRunnerGame {
     this.boostToD = -1;
     this.bonus = 0;
     this.smashed = 0;
-    Object.assign(this.workout, { jumps: 0, slides: 0, sidesteps: 0, activeS: 0 });
+    Object.assign(this.workout, { jumps: 0, slides: 0, sidesteps: 0, activeS: 0, reaches: 0, punches: 0 });
+    this.rings = [];
+    this.spm = 0;
+    this.cadenceAt = -10;
+    this.effort = 1;
     this.nextD = 25; // a short clear run-up
     this.fill();
     this.running = true;
@@ -197,6 +217,7 @@ export class StreetRunnerGame {
     this.obstacles.forEach((o) => this.world.freeObstacle(o.obj));
     this.obstacles = [];
     this.coins = [];
+    this.rings = [];
   }
 
   onMotion(e: MotionEvent): void {
@@ -205,7 +226,39 @@ export class StreetRunnerGame {
       case "duckStart": this.runner.duck(true); break;
       case "duckEnd": this.runner.duck(false); break;
       case "lane": this.runner.setLane(e.lane); break;
+      case "cadence": this.spm = e.spm; this.cadenceAt = this.time; break;
+      case "reachStart": this.runner.reaching = true; break;
+      case "reachEnd": this.runner.reaching = false; break;
+      case "punch": this.punch(); break;
     }
+  }
+
+  /** True while running-in-place data is coming in (camera play with knees in view). */
+  get cadenceLive(): boolean {
+    return this.time - this.cadenceAt < 1.5;
+  }
+
+  /** A punch: counts as a move, and while Smash is on it breaks the next obstacle in your lane. */
+  private punch(): void {
+    if (!this.running || this.runner.falling) return;
+    this.workout.punches++;
+    this.onPunch?.();
+    if (this.power !== "smash") return;
+    const lanes = lanesOverlapped(this.runner.x);
+    let best: ObstacleItem | null = null;
+    for (const o of this.obstacles) {
+      const ahead = o.d - this.dist;
+      if (o.hit || !lanes.includes(o.lane) || ahead < -0.5 || ahead > CFG.punchReach) continue;
+      if (!best || o.d < best.d) best = o;
+    }
+    if (!best) return;
+    best.hit = true;
+    best.knockT = 0;
+    best.dir = best.lane === 0 ? -1 : best.lane === 2 ? 1 : this.smashed % 2 ? 1 : -1;
+    this.smashed++;
+    this.bonus += CFG.smashBonus;
+    this.world.smashFx(laneX(best.lane - 1), KINDS[best.kind].action);
+    this.onSmash?.(best.kind);
   }
 
   get difficulty(): Difficulty {
@@ -334,7 +387,8 @@ export class StreetRunnerGame {
         this.addCoin(l, d, CFG.coinDuckY);
       }
     });
-    if (!slots[route] && rng() < 0.5) this.addCoin(route, d, CFG.coinGroundY);
+    if (!slots[route] && !this.difficulty.singleLane && rng() < 0.3) this.rings.push({ lane: route, d, takenT: -1 });
+    else if (!slots[route] && rng() < 0.5) this.addCoin(route, d, CFG.coinGroundY);
     if (d - prevD > 9 && rng() < 0.6) this.addCoin(route, (prevD + d) / 2, CFG.coinGroundY);
   }
 
@@ -348,7 +402,12 @@ export class StreetRunnerGame {
     // a timed workout runs on the clock; an endless run's ramp pauses while you're down
     if (this.lengthS || !r.falling) this.pace += dt;
     // ease toward the target speed: a sharp stop when you go down, a quick pick-up after
-    const target = r.falling ? 0 : this.difficulty.speed * this.boostMul;
+    // running in place sets the pace when the camera can see your knees
+    const effortTarget = this.cadenceLive
+      ? CFG.effortMin + (CFG.effortMax - CFG.effortMin) * Math.min(1, Math.max(0, (this.spm - CFG.cadenceLow) / (CFG.cadenceHigh - CFG.cadenceLow)))
+      : 1;
+    this.effort += (effortTarget - this.effort) * Math.min(1, dt * 1.5);
+    const target = r.falling ? 0 : this.difficulty.speed * this.boostMul * this.effort;
     const rate = r.falling ? 9 : 2.5;
     this.curSpeed += (target - this.curSpeed) * Math.min(dt * rate, 1);
     const speed = this.curSpeed;
@@ -487,6 +546,25 @@ export class StreetRunnerGame {
     }
     for (const c of this.coins) if (c.takenT >= 0) c.takenT += dt;
 
+    // overhead rings: reach up (or jump) to grab them
+    for (const g of this.rings) {
+      if (g.takenT >= 0) { g.takenT += dt; continue; }
+      if (r.falling || !lanes.includes(g.lane) || Math.abs(this.dist - g.d) > 0.7) continue;
+      if (!r.reaching && r.y + r.height < CFG.ringY - 0.25) continue;
+      g.takenT = 0;
+      if (r.reaching) this.workout.reaches++;
+      this.coinCount += CFG.ringCoins;
+      if (this.power === "boost" || this.doubleT > 0) this.bonus += CFG.coinValue * CFG.ringCoins;
+      this.world.coinFx(g.lane - 1, g.d - this.dist, CFG.ringY);
+      this.onRing?.({ combo: 1, screen: this.world.toScreen(g.lane - 1, g.d - this.dist, CFG.ringY) });
+      const before = this.coinCount - CFG.ringCoins;
+      if (Math.floor(this.coinCount / CFG.coinsPerLife) > Math.floor(before / CFG.coinsPerLife) && this.lives < CFG.lives && !this.lengthS) {
+        this.lives++;
+        this.onLifeUp?.();
+      }
+    }
+    this.rings = this.rings.filter((g) => g.d >= this.dist - 12 && g.takenT < 0.4);
+
     const tk = this.token;
     if (tk && !this.tokenSeen && tk.takenT < 0 && tk.d - this.dist < 30) {
       this.tokenSeen = true;
@@ -517,6 +595,7 @@ export class StreetRunnerGame {
       if (o.knockT >= 0) this.world.knock(o.obj, o.knockT, o.dir);
     }
     this.world.drawCoins(this.coins, this.dist, this.time);
+    this.world.drawRings(this.rings, this.dist, this.time);
     const tk = this.token;
     this.world.drawToken(tk ? tk.power : null, tk ? tk.lane - 1 : 0, tk ? tk.d : 0, this.dist, this.time, tk ? tk.takenT : -1);
     this.world.power = this.power;

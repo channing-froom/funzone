@@ -75,6 +75,11 @@ Clear a jump near the top of the arc, or start a slide just in time, for a **Per
 in a row double your coins for 10 s. Set pieces mix things up: scaffolding tunnels (stay low),
 runs of four fences (keep jumping) and zigzags through barriers (quick sidesteps).
 
+**Run in place** with the camera on and the street follows your effort: high knees (about 160
+steps a minute) push you past the stage's normal pace, standing still eases you down to 0.8×. A
+small bar in the top pill shows it. **Gold rings** float above head height: raise a hand to grab
+one (worth 3 coins). With keys, hold E to reach and press F to punch (a tap on touch screens).
+
 Jumps are long and floaty (about a second in the air) and a slide always lasts at least 0.9 s,
 so a clean move clears anything. Obstacles are things you'd find on a street: roadworks fences,
 puddles, speed bumps and sign boards (yellow, jump); scaffolding, hanging signs and height

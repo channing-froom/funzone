@@ -182,7 +182,7 @@ kbd { display: inline-block; min-width: 1.9em; padding: 3px 7px; margin: 0 2px; 
 /* Workout summary on the game-over card */
 .workout { margin: 14px 0 4px; padding: 10px 12px; border-radius: 12px; background: rgba(127, 127, 127, 0.1); }
 .workout h3 { margin: 0 0 6px; font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
-.wk { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.wk { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .wk div { display: grid; text-align: center; }
 .wk b { font: 800 1.25rem var(--f-display); }
 .wk span { font-size: 0.72rem; color: var(--muted); }
@@ -199,3 +199,7 @@ kbd { display: inline-block; min-width: 1.9em; padding: 3px 7px; margin: 0 2px; 
 .hint.smash b { color: #cbb0ff; } .hint.smash i { background: #9b5cff; }
 .hud.timed .lives { display: none; }
 @media (prefers-reduced-motion: reduce) { .perfect { animation-duration: 0.01s; } }
+
+/* Running in place: a small effort bar in the pill */
+.effort { width: 54px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+.effort i { display: block; height: 100%; width: calc(var(--e, 0.5) * 100%); background: linear-gradient(90deg, #5cc48a, #ffc21a 70%, #e5484d); transition: width 0.2s; }

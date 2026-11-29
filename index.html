@@ -20,7 +20,7 @@
         <div id="hudLives" class="lives" aria-label="Lives"></div>
       </div>
       <div class="hud-mid">
-        <div class="pill"><div id="laneDots" class="lanes"><i></i><i class="on"></i><i></i></div><span id="hudStage" class="stage">Warm-up</span></div>
+        <div class="pill"><div id="laneDots" class="lanes"><i></i><i class="on"></i><i></i></div><span id="hudStage" class="stage">Warm-up</span><span id="hudEffort" class="effort" hidden title="Running in place sets your speed"><i></i></span></div>
         <div id="hudPower" class="power" hidden><i id="hudPowerIcon"></i><b id="hudPowerName"></b></div>
       </div>
       <div class="hud-right">
@@ -97,6 +97,8 @@
           <span><kbd>←</kbd><kbd>→</kbd> change lane</span>
           <span><kbd>↑</kbd> or <kbd>Space</kbd> jump</span>
           <span><kbd>↓</kbd> slide</span>
+          <span><kbd>E</kbd> reach up (rings)</span>
+          <span><kbd>F</kbd> punch (Smash)</span>
           <span><kbd>Enter</kbd> start / pause</span>
         </div>
         <p id="readyMsg">Raise both hands above your head and hold to start.</p>
@@ -131,6 +133,7 @@
             <div><b id="wJumps">0</b><span>jumps</span></div>
             <div><b id="wSlides">0</b><span>slides</span></div>
             <div><b id="wSteps">0</b><span>sidesteps</span></div>
+            <div><b id="wReach">0</b><span>reaches</span></div>
             <div><b id="wTime">0:00</b><span>active</span></div>
             <div><b id="wKcal">0</b><span>≈ kcal</span></div>
           </div>

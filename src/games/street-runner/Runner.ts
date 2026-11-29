@@ -15,6 +15,8 @@ export class Runner {
   duckAge = 0;
   private jumpBuffer = 0;
   ghost = 0;
+  /** A hand is raised above the head (grabs overhead rings). */
+  reaching = false;
   runPhase = 0;
   /** Seconds into a knock-down (0 = on your feet). */
   fall = 0;
@@ -121,6 +123,7 @@ export class Runner {
     this.ducking = this.duckHeld = false;
     this.ghost = 0;
     this.fall = 0;
+    this.reaching = false;
     this.landed = this.tookOff = this.stepped = false;
   }
 }

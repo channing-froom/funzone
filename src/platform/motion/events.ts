@@ -6,6 +6,13 @@ export type MotionEvent =
   | { type: "duckEnd"; t: number }
   | { type: "lane"; lane: Lane; t: number }
   | { type: "handsUpHold"; t: number }
+  /** Running in place: steps per minute over the last few seconds (camera only). */
+  | { type: "cadence"; spm: number; t: number }
+  /** A hand raised above the head (one is enough), and lowered again. */
+  | { type: "reachStart"; t: number }
+  | { type: "reachEnd"; t: number }
+  /** A quick punch toward the screen. */
+  | { type: "punch"; t: number }
   | { type: "tracking"; ok: boolean; reason?: "lost" | "feetHidden"; t: number };
 
 type Listener = (e: MotionEvent) => void;

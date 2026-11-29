@@ -120,6 +120,9 @@ export const sfx = {
     [0, 7, 12, 16].forEach((s, i) => tone(mtof(root + s), 0.22, "square", 0.05, i * 0.05));
   },
   powerEnd(): void { [12, 7, 0].forEach((s, i) => tone(mtof(72 + s), 0.14, "triangle", 0.06, i * 0.07)); },
+  /** Overhead ring grabbed: a bright three-note chime. */
+  ring(): void { [0, 4, 7].forEach((s, i) => tone(mtof(84 + s), 0.12, "triangle", 0.05, i * 0.045)); },
+  punch(): void { noise(0.12, 0.08, "bandpass", 900, 300); tone(160, 0.08, "square", 0.04, 0, sfxBus, 80); },
   /** A perfect jump or slide: a bright blip that climbs with the streak. */
   perfect(run: number): void {
     const n = 79 + Math.min(run - 1, 7) * 2;

@@ -18,15 +18,25 @@ export interface Body {
   wristsVisible: boolean;
   torso: number;
   shoulderW: number;
+  /** Per-leg and per-arm detail for high knees, reaching and punching (optional so tests can leave them out). */
+  lAnkleY?: number;
+  rAnkleY?: number;
+  lKneeY?: number;
+  rKneeY?: number;
+  kneesVisible?: boolean;
+  /** Depth (MediaPipe z, smaller = nearer the camera), in the same units as x. */
+  lWristZ?: number;
+  rWristZ?: number;
+  shZ?: number;
 }
 
-export interface Pt { x: number; y: number; v: number }
+export interface Pt { x: number; y: number; z: number; v: number }
 
 const VIS = 0.5;
 
 /** Mirror + aspect-correct the raw landmarks. */
 export function toSquare(lms: Landmark[], aspect: number): Pt[] {
-  return lms.map((p) => ({ x: (1 - p.x) * aspect, y: p.y, v: p.v }));
+  return lms.map((p) => ({ x: (1 - p.x) * aspect, y: p.y, z: (p.z ?? 0) * aspect, v: p.v }));
 }
 
 export function measure(pts: Pt[], t: number): Body | null {
@@ -36,6 +46,7 @@ export function measure(pts: Pt[], t: number): Body | null {
   const lh = pts[LM.L_HIP], rh = pts[LM.R_HIP];
   const la = pts[LM.L_ANKLE], ra = pts[LM.R_ANKLE];
   const lw = pts[LM.L_WRIST], rw = pts[LM.R_WRIST];
+  const lk = pts[LM.L_KNEE], rk = pts[LM.R_KNEE];
   const shX = (ls.x + rs.x) / 2, shY = (ls.y + rs.y) / 2;
   const hipX = (lh.x + rh.x) / 2, hipY = (lh.y + rh.y) / 2;
   return {
@@ -51,5 +62,13 @@ export function measure(pts: Pt[], t: number): Body | null {
     wristsVisible: lw.v >= VIS && rw.v >= VIS,
     torso: Math.hypot(shX - hipX, shY - hipY),
     shoulderW: Math.abs(ls.x - rs.x),
+    lAnkleY: la.y,
+    rAnkleY: ra.y,
+    lKneeY: lk.y,
+    rKneeY: rk.y,
+    kneesVisible: lk.v >= VIS && rk.v >= VIS,
+    lWristZ: lw.z,
+    rWristZ: rw.z,
+    shZ: (ls.z + rs.z) / 2,
   };
 }

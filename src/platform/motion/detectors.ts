@@ -34,6 +34,13 @@ export class Detectors {
   private lastStep = -Infinity;
   private prevHipX: number | null = null;
   private trackingOk = true;
+  /** High knees: which knee is up (0 none), recent step times, and when cadence was last sent. */
+  private kneeUp: -1 | 0 | 1 = 0;
+  private steps: number[] = [];
+  private lastCadence = -Infinity;
+  private reaching = false;
+  private prevWristZ: [number, number] | null = null;
+  private lastPunch = -Infinity;
   private feetOk = true;
   debug: DetectorDebug = { rise: 0, vy: 0, drop: 0, dx: 0, lane: 0, ducking: false, handsUp: 0 };
 
@@ -80,7 +87,9 @@ export class Detectors {
     }
     this.prevHipY = body.hipY;
     this.prevT = t;
-    const anklesUp = !body.anklesVisible || (c.ankleY - body.ankleY) / c.torso > th.ankleRise;
+    // both feet must leave the floor (one foot up is a running step, not a jump)
+    const lowAnkle = Math.max(body.lAnkleY ?? body.ankleY, body.rAnkleY ?? body.ankleY);
+    const anklesUp = !body.anklesVisible || (c.ankleY - lowAnkle) / c.torso > th.ankleRise;
     if (rise > th.jumpRise && vy > th.jumpVel && anklesUp && !this.ducking && t - this.lastJump > th.jumpRefractoryMs) {
       this.lastJump = t;
       out.push({ type: "jump", t });
@@ -160,6 +169,51 @@ export class Detectors {
     } else {
       this.handsSince = null;
       this.handsFired = false;
+    }
+
+    // --- high knees: count alternating knee lifts --------------------------
+    if (body.kneesVisible && body.lKneeY !== undefined && body.rKneeY !== undefined) {
+      const diff = (body.rKneeY - body.lKneeY) / c.torso; // > 0: left knee higher
+      if (this.kneeUp === 0) {
+        if (Math.abs(diff) > th.kneeLift && !this.ducking) {
+          this.kneeUp = diff > 0 ? -1 : 1;
+          this.steps.push(t);
+        }
+      } else if (Math.abs(diff) < th.kneeDrop || Math.sign(diff) === this.kneeUp) {
+        this.kneeUp = 0;
+      }
+    }
+    while (this.steps.length && t - this.steps[0] > th.cadenceWindowMs) this.steps.shift();
+    if (body.kneesVisible && t - this.lastCadence >= 250) {
+      this.lastCadence = t;
+      out.push({ type: "cadence", spm: (this.steps.length * 60000) / th.cadenceWindowMs, t });
+    }
+
+    // --- reach: one hand up (both up and held is the pause gesture) --------
+    const up = (y: number) => y < body.noseY - th.reachAbove * c.torso;
+    const reach = body.wristsVisible && (up(body.lWristY) || up(body.rWristY));
+    if (reach !== this.reaching) {
+      this.reaching = reach;
+      out.push({ type: reach ? "reachStart" : "reachEnd", t });
+    }
+
+    // --- punch: a wrist driven quickly toward the camera at chest height --
+    if (body.wristsVisible && body.lWristZ !== undefined && body.rWristZ !== undefined && body.shZ !== undefined) {
+      const z: [number, number] = [body.lWristZ, body.rWristZ];
+      const ys = [body.lWristY, body.rWristY];
+      if (this.prevWristZ && dt > 0 && t - this.lastPunch > th.punchRefractoryMs) {
+        for (let i = 0; i < 2; i++) {
+          const speed = (this.prevWristZ[i] - z[i]) / c.torso / dt;
+          const ahead = (body.shZ - z[i]) / c.torso;
+          const chest = ys[i] > body.noseY && ys[i] < body.hipY;
+          if (speed > th.punchSpeed && ahead > th.punchReach && chest) {
+            this.lastPunch = t;
+            out.push({ type: "punch", t });
+            break;
+          }
+        }
+      }
+      this.prevWristZ = z;
     }
 
     // --- slow baseline drift while standing normally -----------------------

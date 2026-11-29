@@ -109,4 +109,46 @@ describe("Detectors", () => {
     const frames = Array.from({ length: 45 }, (_, i) => at(3000 + i * 33, { lWristY: 0.1, rWristY: 0.1 }));
     expect(play(d, frames).filter((e) => e.type === "handsUpHold").length).toBe(1);
   });
+
+  it("counts high knees as cadence and never as a jump", () => {
+    const d = calibrated();
+    const frames: Body[] = [];
+    // 3 steps a second (180 spm) for 4 s: knees alternate, the lifted foot leaves the floor
+    for (let i = 0; i < 120; i++) {
+      const t = 3000 + i * 33;
+      const ph = Math.sin((t / 1000) * Math.PI * 3);
+      const l = Math.max(0, ph), r = Math.max(0, -ph);
+      frames.push(at(t, {
+        kneesVisible: true, lKneeY: 0.74 - 0.09 * l, rKneeY: 0.74 - 0.09 * r,
+        lAnkleY: 0.92 - 0.1 * l, rAnkleY: 0.92 - 0.1 * r, ankleY: 0.92 - 0.05 * (l + r),
+        hipY: base.hipY - 0.01 * (l + r),
+      }));
+    }
+    const ev = play(d, frames);
+    expect(ev.some((e) => e.type === "jump")).toBe(false);
+    const cad = ev.filter((e): e is Extract<MotionEvent, { type: "cadence" }> => e.type === "cadence");
+    expect(cad.length).toBeGreaterThan(5);
+    expect(cad[cad.length - 1].spm).toBeGreaterThan(140);
+  });
+
+  it("reaching up with one hand starts and ends a reach, without the pause gesture", () => {
+    const d = calibrated();
+    const frames: Body[] = [];
+    for (let i = 0; i < 20; i++) frames.push(at(3000 + i * 33, { rWristY: base.noseY - 0.1 }));
+    for (let i = 20; i < 30; i++) frames.push(at(3000 + i * 33));
+    const types = play(d, frames).map((e) => e.type);
+    expect(types).toContain("reachStart");
+    expect(types).toContain("reachEnd");
+    expect(types).not.toContain("handsUpHold");
+  });
+
+  it("fires a punch when a wrist drives toward the camera at chest height", () => {
+    const d = calibrated();
+    const frames: Body[] = [];
+    for (let i = 0; i < 10; i++) {
+      const k = Math.min(1, i / 4);
+      frames.push(at(3000 + i * 33, { shZ: 0, lWristZ: 0, rWristZ: -0.15 * k, rWristY: 0.38 }));
+    }
+    expect(play(d, frames).filter((e) => e.type === "punch").length).toBe(1);
+  });
 });

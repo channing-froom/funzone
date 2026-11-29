@@ -88,6 +88,19 @@ export const CFG = {
   /** Points for a perfect jump or slide; five in a row double coins for this long. */
   perfectBonus: 5,
   doubleCoinsS: 10,
+  /** Overhead rings: height, and how many coins one is worth. */
+  ringY: 2.3,
+  ringCoins: 3,
+  /**
+   * Running in place (camera play): steps a minute → speed multiplier. Standing still
+   * eases you down, high knees push you past the stage's normal pace.
+   */
+  cadenceLow: 40,
+  cadenceHigh: 160,
+  effortMin: 0.8,
+  effortMax: 1.15,
+  /** Smash: a punch breaks the next obstacle in your lane this far ahead (m). */
+  punchReach: 12,
 };
 
 export type Power = "boost" | "smash";

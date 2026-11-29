@@ -3,8 +3,9 @@ import type { Lane, MotionBus } from "./events";
 /**
  * Dev / no-camera fallback that emits the same motion events as the camera.
  * Keyboard: ←/A and →/D move one lane and stay there, ↑/W/Space jump, ↓/S hold to duck,
- * Enter/P = "both hands up".
- * Touch: swipe left/right to step a lane, up to jump, down to duck, two-finger tap = hands up.
+ * Enter/P = "both hands up", hold E = reach up, F = punch.
+ * Touch: swipe left/right to step a lane, up to jump, down to duck, tap = punch,
+ * two-finger tap = hands up.
  */
 export class KeyboardInput {
   private lane: Lane = 0;
@@ -38,6 +39,8 @@ export class KeyboardInput {
     else if (k === "arrowup" || k === "w" || k === " ") this.bus.emit({ type: "jump", t });
     else if (k === "arrowdown" || k === "s") this.bus.emit({ type: "duckStart", t });
     else if (k === "enter" || k === "p") this.bus.emit({ type: "handsUpHold", t });
+    else if (k === "e") this.bus.emit({ type: "reachStart", t });
+    else if (k === "f") this.bus.emit({ type: "punch", t });
     else return;
     e.preventDefault();
   };
@@ -47,6 +50,7 @@ export class KeyboardInput {
     const k = e.key.toLowerCase();
     const t = this.now();
     if (k === "arrowdown" || k === "s") this.bus.emit({ type: "duckEnd", t });
+    else if (k === "e") this.bus.emit({ type: "reachEnd", t });
   };
 
   private onTouchStart = (e: TouchEvent) => {
@@ -66,7 +70,10 @@ export class KeyboardInput {
     const dx = p.clientX - this.start.x, dy = p.clientY - this.start.y;
     this.start = null;
     const t = this.now();
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) return;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) {
+      this.bus.emit({ type: "punch", t }); // a tap
+      return;
+    }
     if (Math.abs(dx) > Math.abs(dy)) {
       this.step(dx > 0 ? 1 : -1, t);
     } else if (dy < 0) {

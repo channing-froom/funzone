@@ -8,7 +8,7 @@ import { MotionEngine } from "../platform/motion/MotionEngine";
 import { TH } from "../platform/motion/thresholds";
 import { MediaPipeProvider } from "../platform/pose/MediaPipeProvider";
 import { StreetRunnerGame } from "../games/street-runner/Game";
-import { ACTION_TIP, KINDS, type Action, type Kind } from "../games/street-runner/config";
+import { ACTION_TIP, CFG, KINDS, type Action, type Kind } from "../games/street-runner/config";
 import { RUNNER_IDS, type RunnerId } from "../games/street-runner/World";
 import { createRng } from "../platform/rng";
 import { blip, isMuted, music, setMuted, sfx, unlockAudio } from "./sound";
@@ -204,6 +204,11 @@ export class App {
       this.showHint(p, p === "boost" ? "GRAB IT: BOOST" : "GRAB IT: SMASH", p === "boost" ? "»" : "✸");
     };
     g.onPhase = (p) => this.onPhase(p);
+    g.onRing = (e) => {
+      sfx.ring();
+      if (e.screen) for (let i = 0; i < 3; i++) window.setTimeout(() => this.flyCoin(e.screen!), i * 70);
+    };
+    g.onPunch = () => sfx.punch();
     g.onPerfect = (run) => {
       sfx.perfect(run);
       const el = $("perfect");
@@ -406,6 +411,7 @@ export class App {
     $("wJumps").textContent = String(w.jumps);
     $("wSlides").textContent = String(w.slides);
     $("wSteps").textContent = String(w.sidesteps);
+    $("wReach").textContent = String(w.reaches);
     $("wTime").textContent = `${Math.floor(w.activeS / 60)}:${String(Math.floor(w.activeS % 60)).padStart(2, "0")}`;
     $("wKcal").textContent = String(w.kcal);
     $("rTip").textContent = s.lengthS
@@ -555,6 +561,9 @@ export class App {
       $("hudStage").textContent = `${label} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
     } else $("hudStage").textContent = s.stage;
     $("hudCoinStat").classList.toggle("double", this.game.doubleT > 0);
+    const eff = $("hudEffort");
+    eff.hidden = !this.game.cadenceLive;
+    if (!eff.hidden) eff.style.setProperty("--e", ((this.game.effort - CFG.effortMin) / (CFG.effortMax - CFG.effortMin)).toFixed(2));
     if (s.lives !== this.shownLives || !$("hudLives").children.length) {
       const changed = s.lives < this.shownLives ? s.lives : s.lives > this.shownLives ? s.lives - 1 : -1;
       const cls = s.lives < this.shownLives ? "lost" : "gain";

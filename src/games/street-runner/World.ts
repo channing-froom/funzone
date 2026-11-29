@@ -116,6 +116,27 @@ function tokenTexture(power: Power): THREE.CanvasTexture {
   return t;
 }
 
+/** "Reach up" badge over each ring: a raised hand. */
+let handTex: THREE.CanvasTexture | null = null;
+function handTexture(): THREE.CanvasTexture {
+  if (handTex) return handTex;
+  const S = 128, c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, Math.PI * 2);
+  g.fillStyle = "#FFB627"; g.fill();
+  g.lineWidth = 8; g.strokeStyle = "#FFFFFF"; g.stroke();
+  // a raised open hand: palm, four fingers and a thumb
+  g.fillStyle = "#FFFFFF"; g.strokeStyle = "#152232"; g.lineWidth = 4; g.lineJoin = "round";
+  const rr = (x: number, y: number, w: number, h: number, r: number) => { g.beginPath(); g.roundRect(x, y, w, h, r); g.stroke(); g.fill(); };
+  [[38, 30, 46], [52, 22, 52], [66, 24, 50], [80, 32, 42]].forEach(([x, y, h]) => rr(x - 6, y, 12, h, 6));
+  rr(20, 60, 12, 30, 6);
+  rr(36, 58, 56, 44, 16);
+  handTex = new THREE.CanvasTexture(c);
+  handTex.colorSpace = THREE.SRGBColorSpace;
+  return handTex;
+}
+
 /** The rig's joints (the builder is untyped, so name what the world touches). */
 type Rig = ReturnType<typeof buildRunner> & {
   spine: THREE.Object3D;
@@ -523,6 +544,39 @@ export class World {
     spin.position.y = CFG.tokenY + Math.sin(time * 4) * 0.12 + k * 1.2;
     spin.scale.setScalar(1 + k * 0.8);
     (g.userData.ring as THREE.Object3D).scale.setScalar(1 + 0.12 * Math.sin(time * 6));
+  }
+
+  /** Overhead rings: a pooled gold hoop with a white hand badge, spinning gently. */
+  private ringPool: THREE.Group[] = [];
+  drawRings(rings: readonly { lane: number; d: number; takenT: number }[], dist: number, time: number): void {
+    let n = 0;
+    const show = this.mode === "play" || this.mode === "countdown";
+    for (const r of show ? rings : []) {
+      const z = -(r.d - dist);
+      if (z < -95) continue;
+      let g = this.ringPool[n];
+      if (!g) {
+        g = new THREE.Group();
+        const hoop = M(tor(0.42, 0.07, 36, 10), "#FFB627", { emissive: "#5A3300" });
+        const inner = new THREE.Mesh(new THREE.CircleGeometry(0.36, 32), new THREE.MeshBasicMaterial({ color: "#FFE07A", transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }));
+        const hand = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: handTexture(), transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+        hand.position.y = 0.75;
+        g.add(hoop, inner, hand);
+        g.userData = { hoop, hand };
+        g.traverse((o) => (o.frustumCulled = false));
+        bent(g);
+        this.scene.add(g);
+        this.ringPool[n] = g;
+      }
+      const k = r.takenT >= 0 ? r.takenT / 0.3 : 0;
+      g.visible = k < 1;
+      g.position.set(laneX(r.lane - 1), CFG.ringY + Math.sin(time * 3 + r.d) * 0.06 + k * 0.8, z);
+      g.scale.setScalar(1 + k * 0.6);
+      (g.userData.hoop as THREE.Object3D).rotation.y = Math.sin(time * 2 + r.d) * 0.5;
+      (g.userData.hand as THREE.Object3D).visible = z < -6 && k === 0;
+      n++;
+    }
+    for (let i = n; i < this.ringPool.length; i++) this.ringPool[i].visible = false;
   }
 
   /** Burst of the token's colour around the runner when a power starts. */

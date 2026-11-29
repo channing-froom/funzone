@@ -203,3 +203,20 @@ kbd { display: inline-block; min-width: 1.9em; padding: 3px 7px; margin: 0 2px; 
 /* Running in place: a small effort bar in the pill */
 .effort { width: 54px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
 .effort i { display: block; height: 100%; width: calc(var(--e, 0.5) * 100%); background: linear-gradient(90deg, #5cc48a, #ffc21a 70%, #e5484d); transition: width 0.2s; }
+
+/* Missions: shown during the countdown, on pause and at the end */
+.missions { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; text-align: left; }
+.missions li { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.missions li::before { content: ""; width: 14px; height: 14px; flex: none; border-radius: 4px; border: 2px solid currentColor; opacity: 0.6; }
+.missions li.done { color: var(--gold); }
+.missions li.done::before { content: "✓"; opacity: 1; border-color: var(--gold); background: var(--gold); color: var(--ink); font-size: 10px; line-height: 10px; text-align: center; font-weight: 800; }
+.missions li span { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 500; }
+.missions:empty { display: none; }
+.missions-card { position: absolute; left: 50%; bottom: 10%; transform: translateX(-50%); min-width: 260px; padding: 12px 18px; border-radius: 14px; background: var(--panel); }
+.missions-card h3 { margin: 0 0 2px; font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.mult { margin-left: 6px; font: 800 0.8rem var(--f-display); font-style: normal; color: var(--gold); }
+.week { font-weight: 600; }
+.power.charging { --c: #55606f; }
+.power.charging.boost i { background: radial-gradient(circle, #2f8cff 0 56%, transparent 57%), conic-gradient(#8fc0ff calc(var(--k) * 360deg), rgba(255, 255, 255, 0.18) 0); }
+.power.charging.smash i { background: radial-gradient(circle, #9b5cff 0 56%, transparent 57%), conic-gradient(#cbb0ff calc(var(--k) * 360deg), rgba(255, 255, 255, 0.18) 0); }
+.power.charging b { text-transform: none; letter-spacing: 0.02em; }

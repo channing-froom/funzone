@@ -80,6 +80,14 @@ steps a minute) push you past the stage's normal pace, standing still eases you 
 small bar in the top pill shows it. **Gold rings** float above head height: raise a hand to grab
 one (worth 3 coins). With keys, hold E to reach and press F to punch (a tap on touch screens).
 
+**Power-up tokens charge with exercise** before they fire: Boost needs 6 s of high knees (or 4
+jumps without the camera seeing your knees), Smash needs 4 squats (slides of half a second or
+more). Each run has **three missions** (from the seed, so "Same street again" keeps them); each
+one done raises the score multiplier by 0.5. A **voice coach** (browser speech, follows the sound
+setting, can be switched off on the start screen) calls the intervals, power-ups and missions,
+and says "Knees up!" when your pace drops in a hard stretch. The game-over card shows this
+week's workouts, minutes, kcal and your day streak (kept on the device).
+
 Jumps are long and floaty (about a second in the air) and a slide always lasts at least 0.9 s,
 so a clean move clears anything. Obstacles are things you'd find on a street: roadworks fences,
 puddles, speed bumps and sign boards (yellow, jump); scaffolding, hanging signs and height

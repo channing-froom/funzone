@@ -14,7 +14,7 @@
     <!-- HUD -->
     <div id="hud" class="hud" hidden>
       <div class="hud-left">
-        <div class="stat"><span>Score</span><b id="hudScore">0</b></div>
+        <div class="stat"><span>Score</span><b id="hudScore">0</b><em id="hudMult" class="mult" hidden></em></div>
         <div class="stat"><span>Distance</span><b id="hudDist">0 m</b></div>
         <div class="stat" id="hudCoinStat"><span>Coins</span><b id="hudCoins" class="gold">0</b></div>
         <div id="hudLives" class="lives" aria-label="Lives"></div>
@@ -61,7 +61,8 @@
           <span class="pick-label">Runner</span>
           <button class="chip" data-runner="kip" role="radio">Kip</button>
           <button class="chip" data-runner="juno" role="radio">Juno</button>
-          <button id="muteStart" class="chip sound" aria-label="Sound on or off">Sound on</button>
+          <button id="coachStart" class="chip sound" aria-label="Voice coach on or off">Coach on</button>
+          <button id="muteStart" class="chip" aria-label="Sound on or off">Sound on</button>
         </div>
         <div class="row">
           <button id="btnCamera" class="primary">Play with camera</button>
@@ -109,12 +110,16 @@
       </div>
     </section>
 
-    <section id="sCount" class="screen clear" hidden><div id="countNum" class="count">3</div></section>
+    <section id="sCount" class="screen clear" hidden>
+      <div id="countNum" class="count">3</div>
+      <div class="missions-card"><h3>Missions</h3><ul id="countMissions" class="missions"></ul></div>
+    </section>
 
     <section id="sPause" class="screen" hidden>
       <div class="card center">
         <h2>Paused</h2>
         <p id="pauseMsg">Raise both hands to carry on.</p>
+        <ul id="pauseMissions" class="missions"></ul>
         <div class="row"><button id="btnResume" class="primary">Resume</button><button id="btnPauseRecal">Recalibrate</button><button id="btnQuit">Quit</button></div>
       </div>
     </section>
@@ -138,6 +143,8 @@
             <div><b id="wKcal">0</b><span>≈ kcal</span></div>
           </div>
         </div>
+        <ul id="rMissions" class="missions"></ul>
+        <p id="rWeek" class="note week"></p>
         <p id="rBest" class="note"></p>
         <p id="rTip" class="tip"></p>
         <p>Raise both hands for a new street.</p>

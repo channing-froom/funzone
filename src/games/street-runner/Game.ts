@@ -5,6 +5,15 @@ import { CFG, KINDS, type Action, type Kind, type Power } from "./config";
 import { difficultyAt, stageIndex, stageStart, type Difficulty } from "./difficulty";
 import { StreetGenerator, actionOf } from "./generator";
 import { phaseAt, workoutDifficulty, type Phase } from "./workout";
+import { missionMultiplier, pickMissions, type Mission, type MissionCounters } from "./missions";
+
+/** A picked-up token waiting to be charged by exercise before it fires. */
+export interface Charge {
+  power: Power;
+  unit: "s" | "jumps" | "squats";
+  need: number;
+  have: number;
+}
 import { createRng } from "../../platform/rng";
 import { Runner } from "./Runner";
 import { World, type CoinView } from "./World";
@@ -78,6 +87,8 @@ export interface RunStats {
   seed: number;
   smashed: number;
   perfects: number;
+  missions: Mission[];
+  multiplier: number;
   /** Timed workout length in seconds (0 = endless). */
   lengthS: number;
   /** Seconds of the run so far. */
@@ -145,6 +156,10 @@ export class StreetRunnerGame {
   perfects = 0;
   doubleT = 0;
   private tokenSeen = false;
+  charge: Charge | null = null;
+  missions: Mission[] = [];
+  private ringsTaken = 0;
+  private cleanFrom = 0;
 
   onHit?: (kind: Kind) => void;
   onCoin?: (e: CoinEvent) => void;
@@ -163,6 +178,8 @@ export class StreetRunnerGame {
   onDoubleCoins?: () => void;
   onTokenSeen?: (power: Power) => void;
   onRing?: (e: CoinEvent) => void;
+  onCharge?: (c: Charge) => void;
+  onMission?: (m: Mission, done: number) => void;
   onPunch?: () => void;
   /** A hit that cost no life (warm-up grace or workout mode). */
   onStumble?: (kind: Kind, penalty: number) => void;
@@ -181,6 +198,10 @@ export class StreetRunnerGame {
     this.doubleT = 0;
     this.slideCounted = false;
     this.tokenSeen = false;
+    this.charge = null;
+    this.missions = pickMissions(seed, lengthS === 0 ? 1 : lengthS <= 180 ? 0.7 : lengthS <= 300 ? 1 : 1.6);
+    this.ringsTaken = 0;
+    this.cleanFrom = 0;
     const rng = createRng(seed ^ 0x5eed);
     this.coinRng = () => rng.next();
     this.runner.reset();
@@ -289,16 +310,53 @@ export class StreetRunnerGame {
       distance: Math.floor(this.dist),
       coins: this.coinCount,
       lives: this.lives,
-      score: Math.max(0, Math.floor(this.dist + this.bonus) + this.coinCount * CFG.coinValue),
+      score: Math.max(0, Math.floor((Math.floor(this.dist + this.bonus) + this.coinCount * CFG.coinValue) * this.multiplier)),
       stage: d.stage,
       speed: this.speed,
       seed: this.seed,
       smashed: this.smashed,
       perfects: this.perfects,
+      missions: this.missions.map((m) => ({ ...m })),
+      multiplier: this.multiplier,
       lengthS: this.lengthS,
       timeS: this.time,
       workout: { ...this.workout, kcal: estimateKcal(this.workout) },
     };
+  }
+
+  /** Score multiplier from missions done this run. */
+  get multiplier(): number {
+    return missionMultiplier(this.missions.filter((m) => m.done).length);
+  }
+
+  /** How far each mission has got. */
+  counters(): MissionCounters {
+    const w = this.workout;
+    return {
+      jumps: w.jumps, slides: w.slides, sidesteps: w.sidesteps, rings: this.ringsTaken,
+      perfects: this.perfects, coins: this.coinCount, smashed: this.smashed, clean: Math.floor(this.dist - this.cleanFrom),
+    };
+  }
+
+  /** A token on the street: extends a running power, otherwise it has to be charged with exercise first. */
+  private pickToken(p: Power): void {
+    if (this.power) return this.startPower(p);
+    if (this.charge) return; // already charging one
+    this.charge = p === "boost"
+      ? this.cadenceLive ? { power: p, unit: "s", need: 6, have: 0 } : { power: p, unit: "jumps", need: 4, have: 0 }
+      : { power: p, unit: "squats", need: 4, have: 0 };
+    this.world.powerFx(this.runner.x, p);
+    this.onCharge?.(this.charge);
+  }
+
+  private chargeBy(unit: Charge["unit"], n: number): void {
+    const c = this.charge;
+    if (!c || c.unit !== unit) return;
+    c.have = Math.min(c.need, c.have + n);
+    if (c.have >= c.need) {
+      this.charge = null;
+      this.startPower(c.power);
+    }
   }
 
   /** The boost speed multiplier right now: full for most of it, easing back over the last 2 s. */
@@ -416,7 +474,8 @@ export class StreetRunnerGame {
     r.update(dt, speed);
     if (!r.falling) this.workout.activeS += dt;
     // a slide counts once it has lasted half a second (a quick bob is not a squat)
-    if (r.ducking && r.duckAge >= 0.5 && !this.slideCounted) { this.slideCounted = true; this.workout.slides++; }
+    if (r.ducking && r.duckAge >= 0.5 && !this.slideCounted) { this.slideCounted = true; this.workout.slides++; this.chargeBy("squats", 1); }
+    if (this.cadenceLive && this.spm >= 120) this.chargeBy("s", dt);
     if (!r.ducking) this.slideCounted = false;
     if (this.doubleT > 0) this.doubleT = Math.max(0, this.doubleT - dt);
     if (this.power) {
@@ -426,7 +485,7 @@ export class StreetRunnerGame {
     this.fill();
 
     // body events for sound and effects
-    if (r.tookOff) { r.tookOff = false; this.workout.jumps++; this.onJump?.(); }
+    if (r.tookOff) { r.tookOff = false; this.workout.jumps++; this.chargeBy("jumps", 1); this.onJump?.(); }
     if (r.landed) { r.landed = false; this.world.landFx(r.x); this.onLand?.(); }
     if (r.stepped) { r.stepped = false; this.onStep?.(); }
     if (r.lane !== this.lastLane) { this.lastLane = r.lane; if (!r.falling) { this.workout.sidesteps++; this.onLaneChange?.(); } }
@@ -475,6 +534,7 @@ export class StreetRunnerGame {
           this.curSpeed = -5; // bounce back off it before going down
           this.combo = 0;
           this.perfectRun = 0;
+          this.cleanFrom = this.dist;
           if (this.lengthS) {
             // timed workout: no lives, a stumble and some points instead
             this.bonus -= CFG.stumblePenalty;
@@ -553,6 +613,7 @@ export class StreetRunnerGame {
       if (!r.reaching && r.y + r.height < CFG.ringY - 0.25) continue;
       g.takenT = 0;
       if (r.reaching) this.workout.reaches++;
+      this.ringsTaken++;
       this.coinCount += CFG.ringCoins;
       if (this.power === "boost" || this.doubleT > 0) this.bonus += CFG.coinValue * CFG.ringCoins;
       this.world.coinFx(g.lane - 1, g.d - this.dist, CFG.ringY);
@@ -565,6 +626,14 @@ export class StreetRunnerGame {
     }
     this.rings = this.rings.filter((g) => g.d >= this.dist - 12 && g.takenT < 0.4);
 
+    // missions
+    const cnt = this.counters();
+    for (const m of this.missions) {
+      if (m.done || cnt[m.key] < m.target) continue;
+      m.done = true;
+      this.onMission?.(m, this.missions.filter((x) => x.done).length);
+    }
+
     const tk = this.token;
     if (tk && !this.tokenSeen && tk.takenT < 0 && tk.d - this.dist < 30) {
       this.tokenSeen = true;
@@ -574,7 +643,7 @@ export class StreetRunnerGame {
       if (tk.takenT >= 0) tk.takenT += dt;
       else if (!r.falling && lanes.includes(tk.lane) && Math.abs(this.dist - tk.d) < 0.8) {
         tk.takenT = 0;
-        this.startPower(tk.power);
+        this.pickToken(tk.power);
       }
       if (tk.takenT > 0.4 || tk.d < this.dist - 12) this.token = null;
     }

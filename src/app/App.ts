@@ -12,7 +12,9 @@ import { ACTION_TIP, CFG, KINDS, type Action, type Kind } from "../games/street-
 import { RUNNER_IDS, type RunnerId } from "../games/street-runner/World";
 import { createRng } from "../platform/rng";
 import { blip, isMuted, music, setMuted, sfx, unlockAudio } from "./sound";
-import { loadBest, loadLength, saveBest, saveLength } from "./storage";
+import { addSession, loadBest, loadLength, saveBest, saveLength, summarise } from "./storage";
+import { coach } from "./coach";
+import type { Mission } from "../games/street-runner/missions";
 import type { Phase } from "../games/street-runner/workout";
 
 type State = "start" | "loading" | "calibrate" | "ready" | "countdown" | "playing" | "paused" | "over";
@@ -120,6 +122,11 @@ export class App {
     on("pauseBtn", () => this.pause());
     on("muteBtn", () => this.toggleMute());
     on("muteStart", () => this.toggleMute());
+    on("coachStart", () => {
+      coach.setOn(!coach.on);
+      this.syncPickers();
+      coach.say("Coach on", { urgent: true });
+    });
     document.querySelectorAll<HTMLButtonElement>("[data-runner]").forEach((b) =>
       b.addEventListener("click", () => {
         unlockAudio();
@@ -152,6 +159,9 @@ export class App {
     $("lenNote").textContent = this.minutes
       ? `A ${this.minutes}-minute workout: warm-up, 40 s hard / 20 s easy intervals, cool-down. Hits cost points, not lives.`
       : "Run until you've lost three lives. Hits in the first 30 s are free.";
+    $("coachStart").textContent = coach.on ? "Coach on" : "Coach off";
+    $("coachStart").setAttribute("aria-pressed", String(coach.on));
+    $("coachStart").hidden = !coach.supported;
     const m = isMuted();
     $("muteStart").textContent = m ? "Sound off" : "Sound on";
     $("muteBtn").textContent = m ? "×" : "♪";
@@ -191,6 +201,7 @@ export class App {
     };
     g.onPower = (p) => {
       sfx.power(p);
+      coach.say(p === "boost" ? "Boost! Go go go!" : "Smash! Punch through!", { urgent: true });
       navigator.vibrate?.([40, 30, 40]);
       if (p === "boost") music.fast = true;
       this.showBanner(p === "boost" ? "BOOST!" : "SMASH!", p);
@@ -209,6 +220,17 @@ export class App {
       if (e.screen) for (let i = 0; i < 3; i++) window.setTimeout(() => this.flyCoin(e.screen!), i * 70);
     };
     g.onPunch = () => sfx.punch();
+    g.onCharge = (c) => {
+      sfx.power(c.power);
+      const how = c.unit === "s" ? "high knees" : c.unit === "jumps" ? `${c.need} jumps` : `${c.need} squats`;
+      this.showHint(c.power, c.unit === "s" ? "HIGH KNEES!" : c.unit === "jumps" ? `${c.need} JUMPS!` : `${c.need} SQUATS!`, c.power === "boost" ? "»" : "✸");
+      coach.say(`${c.power === "boost" ? "Boost" : "Smash"} token! Charge it with ${how}.`, { urgent: true });
+    };
+    g.onMission = (m, done) => {
+      sfx.newBest();
+      this.toast(`Mission done: ${m.text} · score ×${(1 + done * 0.5).toFixed(1)}`, 2200);
+      coach.say("Mission complete!", { gapS: 1 });
+    };
     g.onPerfect = (run) => {
       sfx.perfect(run);
       const el = $("perfect");
@@ -224,6 +246,30 @@ export class App {
   }
 
   private perfectTimer = 0;
+  private halfSaid = false;
+  private lowEffortS = 0;
+
+  private renderMissions(id: string, list: Mission[], progress: boolean): void {
+    const cnt = this.game.counters();
+    $(id).innerHTML = list
+      .map((m) => `<li class="${m.done ? "done" : ""}">${m.text}${progress && !m.done ? `<span>${Math.min(cnt[m.key], m.target)}/${m.target}</span>` : ""}</li>`)
+      .join("");
+  }
+
+  /** Spoken nudges while running: halfway through a workout, and "knees up" when the pace drops in a hard interval. */
+  private coachTick(dt: number): void {
+    const g = this.game, ph = g.phase;
+    if (ph && !this.halfSaid && g.time >= g.lengthS / 2) {
+      this.halfSaid = true;
+      coach.say("Halfway there!");
+    }
+    const hard = ph ? ph.kind === "hard" : g.stageIndex >= 1;
+    this.lowEffortS = g.cadenceLive && hard && g.spm < 90 ? this.lowEffortS + dt : 0;
+    if (this.lowEffortS > 5) {
+      this.lowEffortS = -10; // then wait a while before nagging again
+      coach.say("Knees up! Keep running!");
+    }
+  }
 
   /** The coloured call-out near the top: action hints and power-up hints. */
   private showHint(cls: string, text: string, glyph: string): void {
@@ -245,6 +291,12 @@ export class App {
     music.level = levels[p.kind];
     if (p.kind === "warm") return; // the countdown already said go
     sfx.stage();
+    coach.say(
+      p.kind === "hard"
+        ? p.index === p.count ? "Last one. Give it everything!" : p.index === 1 ? "Go hard! Knees up!" : "Go hard!"
+        : p.kind === "easy" ? "Recover. Breathe and keep moving." : "Cool down. Nice and easy.",
+      { urgent: true },
+    );
     const text = p.kind === "hard" ? (p.index === p.count ? "LAST ONE!" : "GO HARD!") : p.kind === "easy" ? "RECOVER" : "COOL-DOWN";
     this.showBanner(text, p.kind);
   }
@@ -353,6 +405,9 @@ export class App {
   private countdown(newSeed = true): void {
     const seed = newSeed || !this.game.seed ? Math.floor(Math.random() * 1e9) : this.game.seed;
     this.game.start(seed, this.minutes * 60);
+    this.halfSaid = false;
+    this.lowEffortS = 0;
+    this.renderMissions("countMissions", this.game.missions, false);
     $("hud").classList.toggle("timed", this.minutes > 0);
     this.game.world.resetRun();
     this.game.running = false;
@@ -368,6 +423,7 @@ export class App {
 
   private pause(msg = "Raise both hands to carry on."): void {
     if (this.state !== "playing") return;
+    this.renderMissions("pauseMissions", this.game.missions, true);
     this.game.running = false;
     music.duck(true);
     $("pauseMsg").textContent = msg;
@@ -383,6 +439,7 @@ export class App {
 
   private toMenu(): void {
     this.game.running = false;
+    coach.stop();
     music.stop();
     this.camera.stop();
     this.pose.dispose();
@@ -403,6 +460,13 @@ export class App {
       saveBest(s.score, this.minutes);
     }
     $("rTitle").textContent = s.lengthS ? "Workout complete!" : "Run over";
+    this.renderMissions("rMissions", s.missions, false);
+    const wk = summarise(addSession({ activeS: Math.round(s.workout.activeS), kcal: s.workout.kcal, score: s.score, minutes: this.minutes }));
+    const mins = Math.round(wk.activeS / 60);
+    $("rWeek").textContent = wk.sessions
+      ? `This week: ${wk.sessions} workout${wk.sessions > 1 ? "s" : ""}, ${mins} min, ≈ ${wk.kcal} kcal${wk.streak > 1 ? ` · ${wk.streak}-day streak` : ""}`
+      : "";
+    coach.say(s.lengthS ? "Workout complete. Great job!" : "Nice run!", { urgent: true });
     const rb = $("rBest");
     rb.textContent = "";
     rb.className = "note";
@@ -497,6 +561,7 @@ export class App {
         this.game.update(STEP);
         this.acc -= STEP;
       }
+      this.coachTick(dt);
       if (this.game.isOver) this.gameOver();
       if (this.useCamera && this.lostSince !== null && now - this.lostSince > 2000) {
         this.lostSince = null;
@@ -561,6 +626,9 @@ export class App {
       $("hudStage").textContent = `${label} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
     } else $("hudStage").textContent = s.stage;
     $("hudCoinStat").classList.toggle("double", this.game.doubleT > 0);
+    const mult = $("hudMult");
+    mult.hidden = s.multiplier <= 1;
+    if (!mult.hidden) mult.textContent = `×${s.multiplier.toFixed(1)}`;
     const eff = $("hudEffort");
     eff.hidden = !this.game.cadenceLive;
     if (!eff.hidden) eff.style.setProperty("--e", ((this.game.effort - CFG.effortMin) / (CFG.effortMax - CFG.effortMin)).toFixed(2));
@@ -571,8 +639,16 @@ export class App {
       this.shownLives = s.lives;
     }
     const g = this.game, pw = $("hudPower");
-    if (g.power) {
-      if (pw.hidden || !pw.classList.contains(g.power)) {
+    const ch = g.charge;
+    if (ch && !g.power) {
+      pw.className = `power charging ${ch.power}`;
+      $("hudPowerIcon").textContent = ch.power === "boost" ? "»" : "✸";
+      const left = ch.need - ch.have;
+      $("hudPowerName").textContent = ch.unit === "s" ? `High knees ${Math.ceil(left)} s` : `${Math.ceil(left)} ${ch.unit === "jumps" ? (left > 1 ? "jumps" : "jump") : left > 1 ? "squats" : "squat"}`;
+      pw.style.setProperty("--k", (ch.have / ch.need).toFixed(3));
+      pw.hidden = false;
+    } else if (g.power) {
+      if (pw.hidden || !pw.classList.contains(g.power) || pw.classList.contains("charging")) {
         pw.className = `power ${g.power}`;
         $("hudPowerIcon").textContent = g.power === "boost" ? "»" : "✸";
         $("hudPowerName").textContent = g.power === "boost" ? "Boost" : "Smash";

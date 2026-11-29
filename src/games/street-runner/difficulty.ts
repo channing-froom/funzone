@@ -4,6 +4,8 @@ export interface Difficulty {
   reaction: number; // seconds of warning between action rows
   density: number; // chance a lane slot is filled
   singleLane: boolean; // warm-up: max one obstacle per row
+  /** Workout recovery: only easy coin rows. */
+  recover?: boolean;
 }
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * Math.min(Math.max(k, 0), 1);

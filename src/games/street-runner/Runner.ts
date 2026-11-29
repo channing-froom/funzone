@@ -11,6 +11,8 @@ export class Runner {
   ducking = false;
   private duckHeld = false;
   private duckTimer = 0;
+  /** Seconds since the current slide started. */
+  duckAge = 0;
   private jumpBuffer = 0;
   ghost = 0;
   runPhase = 0;
@@ -55,6 +57,7 @@ export class Runner {
     if (this.falling) on = false;
     this.duckHeld = on;
     if (on) {
+      if (!this.ducking) this.duckAge = 0;
       this.ducking = true;
       this.duckTimer = CFG.duckMinS;
       // ducking mid-air pulls you down faster
@@ -93,6 +96,7 @@ export class Runner {
 
     // duck
     if (this.ducking) {
+      this.duckAge += dt;
       this.duckTimer -= dt;
       if (!this.duckHeld && this.duckTimer <= 0) this.ducking = false;
     }

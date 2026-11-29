@@ -41,7 +41,8 @@ describe("StreetGenerator", () => {
         check(actionOf(row.slots[row.route]) !== "dodge", `${where}: route is blocked (R3)`);
         check(row.gap + 1e-9 >= Math.max(CFG.rowLen, d.speed * d.reaction), `${where}: gap too short (R4)`);
         const act = actionOf(row.slots[row.route]);
-        if (act && act === streakAct) streak++;
+        if (row.set) { streakAct = null; streak = 0; } // set pieces repeat an action on purpose
+        else if (act && act === streakAct) streak++;
         else { streakAct = act; streak = act ? 1 : 0; }
         check(streak <= CFG.maxStreak, `${where}: streak of ${streak} (R5)`);
         if (d.singleLane) check(row.slots.filter(Boolean).length <= 1, `${where}: warm-up row has 2+ obstacles`);

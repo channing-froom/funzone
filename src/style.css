@@ -188,3 +188,14 @@ kbd { display: inline-block; min-width: 1.9em; padding: 3px 7px; margin: 0 2px; 
 .wk span { font-size: 0.72rem; color: var(--muted); }
 @media (max-width: 520px) { .wk { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .power, .power.low i { animation: none; } }
+
+/* Perfect moves pop under the runner's head; double coins badge the coin counter */
+.perfect { position: fixed; left: 50%; top: 40%; z-index: 6; transform: translateX(-50%); pointer-events: none; font: 800 clamp(1.4rem, 4.5vw, 2.4rem) var(--f-display); color: #fff; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; animation: perfectPop 0.8s ease-out forwards; }
+.perfect small { display: block; text-align: center; font-size: 0.6em; color: var(--gold); }
+@keyframes perfectPop { 0% { transform: translate(-50%, 10px) scale(0.6); opacity: 0; } 20% { transform: translate(-50%, 0) scale(1.1); opacity: 1; } 100% { transform: translate(-50%, -30px) scale(1); opacity: 0; } }
+#hudCoinStat { position: relative; }
+#hudCoinStat.double::after { content: "×2"; position: absolute; right: -14px; top: -6px; padding: 1px 5px; border-radius: 8px; background: var(--gold); color: var(--ink); font: 800 0.7rem var(--f-display); }
+.hint.boost b { color: #8fc0ff; } .hint.boost i { background: #2f8cff; }
+.hint.smash b { color: #cbb0ff; } .hint.smash i { background: #9b5cff; }
+.hud.timed .lives { display: none; }
+@media (prefers-reduced-motion: reduce) { .perfect { animation-duration: 0.01s; } }

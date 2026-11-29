@@ -68,6 +68,13 @@ phone test script.
 6. **Game over** shows your workout: jumps, slides, sidesteps, active time and a rough kcal
    estimate (about 8 METs for a 70 kg adult).
 
+**Run length**: pick Endless (three lives; hits in the first 30 s are free) or a 3, 5 or 10 minute
+workout on the start screen. A workout runs a warm-up, 40 s hard / 20 s easy intervals (the easy
+ones are slower coin rows) and a cool-down; hits cost 50 points and a stumble instead of a life.
+Clear a jump near the top of the arc, or start a slide just in time, for a **Perfect** (+5); five
+in a row double your coins for 10 s. Set pieces mix things up: scaffolding tunnels (stay low),
+runs of four fences (keep jumping) and zigzags through barriers (quick sidesteps).
+
 Jumps are long and floaty (about a second in the air) and a slide always lasts at least 0.9 s,
 so a clean move clears anything. Obstacles are things you'd find on a street: roadworks fences,
 puddles, speed bumps and sign boards (yellow, jump); scaffolding, hanging signs and height

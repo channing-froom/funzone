@@ -120,6 +120,12 @@ export const sfx = {
     [0, 7, 12, 16].forEach((s, i) => tone(mtof(root + s), 0.22, "square", 0.05, i * 0.05));
   },
   powerEnd(): void { [12, 7, 0].forEach((s, i) => tone(mtof(72 + s), 0.14, "triangle", 0.06, i * 0.07)); },
+  /** A perfect jump or slide: a bright blip that climbs with the streak. */
+  perfect(run: number): void {
+    const n = 79 + Math.min(run - 1, 7) * 2;
+    tone(mtof(n), 0.08, "square", 0.045);
+    tone(mtof(n + 12), 0.12, "triangle", 0.04, 0.05);
+  },
   /** An obstacle smashed out of the way. */
   smash(): void {
     noise(0.22, 0.18, "lowpass", 3200, 300);

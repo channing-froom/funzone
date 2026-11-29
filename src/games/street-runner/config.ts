@@ -81,6 +81,13 @@ export const CFG = {
   smashS: 8,
   smashBonus: 25,
   tokenY: 1.0,
+  /** Endless runs: hits in the first this-many seconds cost no life. */
+  graceS: 30,
+  /** Timed workouts: a hit costs this many points instead of a life. */
+  stumblePenalty: 50,
+  /** Points for a perfect jump or slide; five in a row double coins for this long. */
+  perfectBonus: 5,
+  doubleCoinsS: 10,
 };
 
 export type Power = "boost" | "smash";

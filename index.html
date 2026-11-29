@@ -34,6 +34,7 @@
     <canvas id="speedLines" class="speedlines"></canvas>
     <div id="vignette" class="vignette"></div>
     <div id="banner" class="banner" hidden></div>
+    <div id="perfect" class="perfect" hidden></div>
     <div id="hint" class="hint" hidden><i id="hintIcon"></i><b id="hintText"></b></div>
     <div id="flyLayer" class="fly-layer"></div>
 
@@ -48,6 +49,14 @@
           <li>Clear about 2 m of floor and step back 2 to 3 m.</li>
           <li>Make sure the room is well lit, facing the light.</li>
         </ol>
+        <div class="pick" role="radiogroup" aria-label="Run length">
+          <span class="pick-label">Run</span>
+          <button class="chip" data-len="0" role="radio">Endless</button>
+          <button class="chip" data-len="3" role="radio">3 min</button>
+          <button class="chip" data-len="5" role="radio">5 min</button>
+          <button class="chip" data-len="10" role="radio">10 min</button>
+        </div>
+        <p id="lenNote" class="note"></p>
         <div class="pick" role="radiogroup" aria-label="Runner">
           <span class="pick-label">Runner</span>
           <button class="chip" data-runner="kip" role="radio">Kip</button>
@@ -110,7 +119,7 @@
 
     <section id="sOver" class="screen side" hidden>
       <div class="card center">
-        <h2>Run over</h2>
+        <h2 id="rTitle">Run over</h2>
         <div class="results">
           <div><span>Distance</span><b id="rDist">0 m</b></div>
           <div><span>Coins</span><b id="rCoins">0</b></div>

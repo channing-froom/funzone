@@ -4,6 +4,7 @@ import { collects, lanesOverlapped, hits } from "./collision";
 import { CFG, KINDS, type Action, type Kind, type Power } from "./config";
 import { difficultyAt, stageIndex, stageStart, type Difficulty } from "./difficulty";
 import { StreetGenerator, actionOf } from "./generator";
+import { phaseAt, workoutDifficulty, type Phase } from "./workout";
 import { createRng } from "../../platform/rng";
 import { Runner } from "./Runner";
 import { World, type CoinView } from "./World";
@@ -27,7 +28,12 @@ interface ObstacleItem {
   knockT: number;
   /** Which way it tumbles: -1 toward the shops, +1 toward the park. */
   dir: number;
+  /** Already judged for a perfect move as the runner went past. */
+  judged: boolean;
 }
+
+/** Peak height of a full jump (m). */
+const JUMP_PEAK = (CFG.jumpVel * CFG.jumpVel) / (2 * CFG.gravity);
 interface CoinItem extends CoinView {
   lane: number;
   d: number;
@@ -62,6 +68,11 @@ export interface RunStats {
   speed: number;
   seed: number;
   smashed: number;
+  perfects: number;
+  /** Timed workout length in seconds (0 = endless). */
+  lengthS: number;
+  /** Seconds of the run so far. */
+  timeS: number;
   workout: WorkoutStats;
 }
 
@@ -110,8 +121,16 @@ export class StreetRunnerGame {
   /** Score on top of distance + coins: boost doubles both, smashes add a bonus each. */
   private bonus = 0;
   smashed = 0;
-  private wasDucking = false;
   readonly workout = { jumps: 0, slides: 0, sidesteps: 0, activeS: 0 };
+  private slideCounted = false;
+  /** Timed workout length (s); 0 = endless run with lives. */
+  lengthS = 0;
+  private phaseKey = "";
+  /** Perfect moves in a row, all perfect moves, and seconds of double coins left. */
+  perfectRun = 0;
+  perfects = 0;
+  doubleT = 0;
+  private tokenSeen = false;
 
   onHit?: (kind: Kind) => void;
   onCoin?: (e: CoinEvent) => void;
@@ -125,15 +144,27 @@ export class StreetRunnerGame {
   onPower?: (power: Power) => void;
   onPowerEnd?: (power: Power) => void;
   onSmash?: (kind: Kind) => void;
+  onPhase?: (phase: Phase) => void;
+  onPerfect?: (run: number) => void;
+  onDoubleCoins?: () => void;
+  onTokenSeen?: (power: Power) => void;
+  /** A hit that cost no life (warm-up grace or workout mode). */
+  onStumble?: (kind: Kind, penalty: number) => void;
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.world = new World(renderer);
   }
 
-  start(seed: number): void {
+  start(seed: number, lengthS = this.lengthS): void {
     this.clear();
     this.seed = seed;
-    this.gen = new StreetGenerator(seed);
+    this.lengthS = lengthS;
+    this.gen = new StreetGenerator(seed, true, lengthS ? (t) => workoutDifficulty(lengthS, t) : difficultyAt);
+    this.phaseKey = "";
+    this.perfectRun = this.perfects = 0;
+    this.doubleT = 0;
+    this.slideCounted = false;
+    this.tokenSeen = false;
     const rng = createRng(seed ^ 0x5eed);
     this.coinRng = () => rng.next();
     this.runner.reset();
@@ -156,7 +187,6 @@ export class StreetRunnerGame {
     this.boostToD = -1;
     this.bonus = 0;
     this.smashed = 0;
-    this.wasDucking = false;
     Object.assign(this.workout, { jumps: 0, slides: 0, sidesteps: 0, activeS: 0 });
     this.nextD = 25; // a short clear run-up
     this.fill();
@@ -179,7 +209,12 @@ export class StreetRunnerGame {
   }
 
   get difficulty(): Difficulty {
-    return difficultyAt(this.pace);
+    return this.lengthS ? workoutDifficulty(this.lengthS, this.pace) : difficultyAt(this.pace);
+  }
+
+  /** Where a timed workout is (null in an endless run). */
+  get phase(): Phase | null {
+    return this.lengthS ? phaseAt(this.lengthS, this.time) : null;
   }
 
   get speed(): number {
@@ -191,6 +226,7 @@ export class StreetRunnerGame {
   }
 
   get isOver(): boolean {
+    if (this.lengthS) return this.time >= this.lengthS;
     return this.lives <= 0 && !this.runner.falling;
   }
 
@@ -200,11 +236,14 @@ export class StreetRunnerGame {
       distance: Math.floor(this.dist),
       coins: this.coinCount,
       lives: this.lives,
-      score: Math.floor(this.dist + this.bonus) + this.coinCount * CFG.coinValue,
+      score: Math.max(0, Math.floor(this.dist + this.bonus) + this.coinCount * CFG.coinValue),
       stage: d.stage,
       speed: this.speed,
       seed: this.seed,
       smashed: this.smashed,
+      perfects: this.perfects,
+      lengthS: this.lengthS,
+      timeS: this.time,
       workout: { ...this.workout, kcal: estimateKcal(this.workout) },
     };
   }
@@ -274,7 +313,7 @@ export class StreetRunnerGame {
       row.slots.forEach((kind, l) => {
         if (!kind) return;
         const obj = this.world.takeObstacle(kind);
-        this.obstacles.push({ kind, lane: l, d, obj, hit: false, knockT: -1, dir: l === 0 ? -1 : 1 });
+        this.obstacles.push({ kind, lane: l, d, obj, hit: false, knockT: -1, dir: l === 0 ? -1 : 1, judged: false });
       });
       // R8 · coins hint at the route, and are placed so the right move is what earns them
       this.coinsForRow(row.slots, route, prevD, d);
@@ -306,7 +345,8 @@ export class StreetRunnerGame {
     if (!this.running) return;
     this.time += dt;
     const r = this.runner;
-    if (!r.falling) this.pace += dt;
+    // a timed workout runs on the clock; an endless run's ramp pauses while you're down
+    if (this.lengthS || !r.falling) this.pace += dt;
     // ease toward the target speed: a sharp stop when you go down, a quick pick-up after
     const target = r.falling ? 0 : this.difficulty.speed * this.boostMul;
     const rate = r.falling ? 9 : 2.5;
@@ -316,8 +356,10 @@ export class StreetRunnerGame {
     if (this.power === "boost") this.bonus += speed * dt; // distance counts double
     r.update(dt, speed);
     if (!r.falling) this.workout.activeS += dt;
-    if (r.ducking && !this.wasDucking) this.workout.slides++;
-    this.wasDucking = r.ducking;
+    // a slide counts once it has lasted half a second (a quick bob is not a squat)
+    if (r.ducking && r.duckAge >= 0.5 && !this.slideCounted) { this.slideCounted = true; this.workout.slides++; }
+    if (!r.ducking) this.slideCounted = false;
+    if (this.doubleT > 0) this.doubleT = Math.max(0, this.doubleT - dt);
     if (this.power) {
       this.powerLeft -= dt;
       if (this.powerLeft <= 0) this.endPower();
@@ -330,10 +372,21 @@ export class StreetRunnerGame {
     if (r.stepped) { r.stepped = false; this.onStep?.(); }
     if (r.lane !== this.lastLane) { this.lastLane = r.lane; if (!r.falling) { this.workout.sidesteps++; this.onLaneChange?.(); } }
 
-    const stage = stageIndex(this.pace);
-    if (stage !== this.stage) {
-      if (stage > this.stage) this.onStage?.(this.difficulty.stage, stage);
-      this.stage = stage;
+    if (this.lengthS) {
+      const p = phaseAt(this.lengthS, this.time);
+      const key = `${p.kind}${p.index}`;
+      if (key !== this.phaseKey) {
+        this.phaseKey = key;
+        this.stage = p.kind === "hard" ? Math.min(3, 1 + Math.floor((p.index - 1) / Math.max(1, p.count / 3))) : p.kind === "easy" ? 1 : 0;
+        this.onPhase?.(p);
+      }
+      if (p.kind === "done") { this.running = false; return; }
+    } else {
+      const stage = stageIndex(this.pace);
+      if (stage !== this.stage) {
+        if (stage > this.stage) this.onStage?.(this.difficulty.stage, stage);
+        this.stage = stage;
+      }
     }
 
     const box = { x: r.x, bottom: r.y, top: r.y + r.height };
@@ -358,12 +411,22 @@ export class StreetRunnerGame {
         if (hits(o.kind, this.dist - o.d, box)) {
           o.hit = true;
           o.knockT = 0;
-          this.lives--;
           this.lastHit = o.kind;
           r.knockDown();
           this.curSpeed = -5; // bounce back off it before going down
-          this.pace = stageStart(this.pace); // back to the start of this stage
           this.combo = 0;
+          this.perfectRun = 0;
+          if (this.lengthS) {
+            // timed workout: no lives, a stumble and some points instead
+            this.bonus -= CFG.stumblePenalty;
+            this.onStumble?.(o.kind, CFG.stumblePenalty);
+          } else if (this.pace < CFG.graceS) {
+            // the first half minute is for learning: you go down but keep your lives
+            this.onStumble?.(o.kind, 0);
+          } else {
+            this.lives--;
+            this.pace = stageStart(this.pace); // back to the start of this stage
+          }
           this.world.hitFx(r.x, KINDS[o.kind].action);
           this.onHit?.(o.kind);
           break;
@@ -371,6 +434,24 @@ export class StreetRunnerGame {
       }
     }
     if (this.lives <= 0 && !r.falling) this.running = false;
+
+    // perfect moves: over a jump near the top of the arc, or into a slide just in time
+    for (const o of this.obstacles) {
+      if (o.judged || o.hit || this.dist < o.d) continue;
+      o.judged = true;
+      const act = KINDS[o.kind].action;
+      if (act === "dodge" || !lanes.includes(o.lane) || r.falling) continue;
+      const perfect = act === "jump" ? r.y > JUMP_PEAK * 0.72 : r.ducking && r.duckAge < 0.6;
+      if (!perfect) { this.perfectRun = 0; continue; }
+      this.perfectRun++;
+      this.perfects++;
+      this.bonus += CFG.perfectBonus;
+      this.onPerfect?.(this.perfectRun);
+      if (this.perfectRun % 5 === 0) {
+        this.doubleT = CFG.doubleCoinsS;
+        this.onDoubleCoins?.();
+      }
+    }
 
     // first sight of each colour: tell the player what to do
     for (const o of this.obstacles) {
@@ -391,7 +472,7 @@ export class StreetRunnerGame {
           c.taken = true;
           c.takenT = 0;
           this.coinCount++;
-          if (this.power === "boost") this.bonus += CFG.coinValue; // coins count double too
+          if (this.power === "boost" || this.doubleT > 0) this.bonus += CFG.coinValue; // coins count double
           this.pace += CFG.coinPace;
           this.combo = this.time - this.lastCoinT < CFG.comboS ? this.combo + 1 : 1;
           this.lastCoinT = this.time;
@@ -407,6 +488,10 @@ export class StreetRunnerGame {
     for (const c of this.coins) if (c.takenT >= 0) c.takenT += dt;
 
     const tk = this.token;
+    if (tk && !this.tokenSeen && tk.takenT < 0 && tk.d - this.dist < 30) {
+      this.tokenSeen = true;
+      this.onTokenSeen?.(tk.power);
+    }
     if (tk) {
       if (tk.takenT >= 0) tk.takenT += dt;
       else if (!r.falling && lanes.includes(tk.lane) && Math.abs(this.dist - tk.d) < 0.8) {

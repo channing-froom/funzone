@@ -506,6 +506,7 @@ export class World {
 
   /** Show (or hide, with power null) the one token on the street; taken tokens pop and vanish. */
   drawToken(power: Power | null, lane: number, d: number, dist: number, time: number, takenT: number): void {
+    if (this.mode === "menu" || this.mode === "over") power = null; // only on the street while playing
     for (const [p, g] of this.tokens) if (p !== power) g.visible = false;
     if (!power) return;
     let g = this.tokens.get(power);

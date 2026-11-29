@@ -12,7 +12,8 @@ import { ACTION_TIP, KINDS, type Action, type Kind } from "../games/street-runne
 import { RUNNER_IDS, type RunnerId } from "../games/street-runner/World";
 import { createRng } from "../platform/rng";
 import { blip, isMuted, music, setMuted, sfx, unlockAudio } from "./sound";
-import { loadBest, saveBest } from "./storage";
+import { loadBest, loadLength, saveBest, saveLength } from "./storage";
+import type { Phase } from "../games/street-runner/workout";
 
 type State = "start" | "loading" | "calibrate" | "ready" | "countdown" | "playing" | "paused" | "over";
 const STEP = 1 / 120;
@@ -49,7 +50,11 @@ export class App {
   private countEnd = 0;
   private lostSince: number | null = null;
   private wakeLock: { release(): Promise<void> } | null = null;
-  private best = loadBest();
+  /** Run length in minutes (0 = endless). */
+  private minutes = loadLength();
+  private best = loadBest(this.minutes);
+  /** Power-up hints shown this session (once each). */
+  private tokenHints = new Set<string>();
   private preview = $<HTMLCanvasElement>("preview").getContext("2d")!;
   private calibCtx = $<HTMLCanvasElement>("calibCanvas").getContext("2d")!;
   private toastTimer = 0;
@@ -123,6 +128,17 @@ export class App {
         this.syncPickers();
       }),
     );
+    document.querySelectorAll<HTMLButtonElement>("[data-len]").forEach((b) =>
+      b.addEventListener("click", () => {
+        unlockAudio();
+        sfx.click();
+        this.minutes = Number(b.dataset.len);
+        saveLength(this.minutes);
+        this.best = loadBest(this.minutes);
+        $("bestScore").textContent = String(this.best);
+        this.syncPickers();
+      }),
+    );
     this.syncPickers();
     $<HTMLInputElement>("noFeet").addEventListener("change", (e) => {
       this.engine.calibrator.allowNoFeet = (e.target as HTMLInputElement).checked;
@@ -132,6 +148,10 @@ export class App {
   private syncPickers(): void {
     const id = this.game.world.runnerId;
     for (const r of RUNNER_IDS) document.querySelector(`[data-runner="${r}"]`)?.setAttribute("aria-checked", String(r === id));
+    document.querySelectorAll<HTMLButtonElement>("[data-len]").forEach((b) => b.setAttribute("aria-checked", String(Number(b.dataset.len) === this.minutes)));
+    $("lenNote").textContent = this.minutes
+      ? `A ${this.minutes}-minute workout: warm-up, 40 s hard / 20 s easy intervals, cool-down. Hits cost points, not lives.`
+      : "Run until you've lost three lives. Hits in the first 30 s are free.";
     const m = isMuted();
     $("muteStart").textContent = m ? "Sound off" : "Sound on";
     $("muteBtn").textContent = m ? "×" : "♪";
@@ -177,17 +197,51 @@ export class App {
     };
     g.onPowerEnd = () => { sfx.powerEnd(); music.fast = false; };
     g.onSmash = () => { sfx.smash(); navigator.vibrate?.(30); };
-    g.onHint = (a) => {
-      sfx.hint();
-      const h = $("hint");
-      h.className = `hint ${a}`;
-      $("hintText").textContent = HINT[a].text;
-      $("hintIcon").textContent = HINT[a].glyph;
-      h.hidden = true;
-      void h.offsetWidth;
-      h.hidden = false;
-      window.setTimeout(() => (h.hidden = true), 1850);
+    g.onHint = (a) => this.showHint(a, HINT[a].text, HINT[a].glyph);
+    g.onTokenSeen = (p) => {
+      if (this.tokenHints.has(p)) return;
+      this.tokenHints.add(p);
+      this.showHint(p, p === "boost" ? "GRAB IT: BOOST" : "GRAB IT: SMASH", p === "boost" ? "»" : "✸");
     };
+    g.onPhase = (p) => this.onPhase(p);
+    g.onPerfect = (run) => {
+      sfx.perfect(run);
+      const el = $("perfect");
+      el.hidden = true;
+      void el.offsetWidth;
+      el.innerHTML = run > 1 ? `Perfect!<small>×${run}</small>` : "Perfect!";
+      el.hidden = false;
+      clearTimeout(this.perfectTimer);
+      this.perfectTimer = window.setTimeout(() => (el.hidden = true), 800);
+    };
+    g.onDoubleCoins = () => { sfx.lifeUp(); this.showBanner("DOUBLE COINS!", "double"); };
+    g.onStumble = (_k, penalty) => this.toast(penalty ? `Stumble: −${penalty}` : "Free hit in the warm-up", 1300);
+  }
+
+  private perfectTimer = 0;
+
+  /** The coloured call-out near the top: action hints and power-up hints. */
+  private showHint(cls: string, text: string, glyph: string): void {
+    sfx.hint();
+    const h = $("hint");
+    h.className = `hint ${cls}`;
+    $("hintText").textContent = text;
+    $("hintIcon").textContent = glyph;
+    h.hidden = true;
+    void h.offsetWidth;
+    h.hidden = false;
+    window.setTimeout(() => (h.hidden = true), 1850);
+  }
+
+  /** Timed workout: announce each phase and set the music to match. */
+  private onPhase(p: Phase): void {
+    if (p.kind === "done") return;
+    const levels = { warm: 0, hard: Math.min(3, 1 + Math.floor((p.index - 1) / Math.max(1, p.count / 3))), easy: 1, cool: 0 };
+    music.level = levels[p.kind];
+    if (p.kind === "warm") return; // the countdown already said go
+    sfx.stage();
+    const text = p.kind === "hard" ? (p.index === p.count ? "LAST ONE!" : "GO HARD!") : p.kind === "easy" ? "RECOVER" : "COOL-DOWN";
+    this.showBanner(text, p.kind);
   }
 
   /** Big word across the middle of the screen (stage names, power-ups). */
@@ -293,7 +347,8 @@ export class App {
 
   private countdown(newSeed = true): void {
     const seed = newSeed || !this.game.seed ? Math.floor(Math.random() * 1e9) : this.game.seed;
-    this.game.start(seed);
+    this.game.start(seed, this.minutes * 60);
+    $("hud").classList.toggle("timed", this.minutes > 0);
     this.game.world.resetRun();
     this.game.running = false;
     this.shownLives = this.game.lives;
@@ -340,8 +395,9 @@ export class App {
     const isBest = s.score > this.best;
     if (isBest) {
       this.best = s.score;
-      saveBest(s.score);
+      saveBest(s.score, this.minutes);
     }
+    $("rTitle").textContent = s.lengthS ? "Workout complete!" : "Run over";
     const rb = $("rBest");
     rb.textContent = "";
     rb.className = "note";
@@ -352,7 +408,9 @@ export class App {
     $("wSteps").textContent = String(w.sidesteps);
     $("wTime").textContent = `${Math.floor(w.activeS / 60)}:${String(Math.floor(w.activeS % 60)).padStart(2, "0")}`;
     $("wKcal").textContent = String(w.kcal);
-    $("rTip").textContent = hit ? `Hit ${KIND_NAME[hit]}. ${ACTION_TIP[KINDS[hit].action]}.` : "";
+    $("rTip").textContent = s.lengthS
+      ? s.perfects ? `${s.perfects} perfect move${s.perfects > 1 ? "s" : ""}. Nice work.` : "Nice work."
+      : hit ? `Hit ${KIND_NAME[hit]}. ${ACTION_TIP[KINDS[hit].action]}.` : "";
     // count the results up
     const t0 = performance.now(), dur = 900;
     const fields: [string, number, string][] = [["rDist", s.distance, " m"], ["rCoins", s.coins, ""], ["rScore", s.score, ""]];
@@ -490,7 +548,13 @@ export class App {
     $("hudDist").textContent = `${s.distance.toLocaleString()} m`;
     $("hudCoins").textContent = String(s.coins);
     $("hudScore").textContent = s.score.toLocaleString();
-    $("hudStage").textContent = s.stage;
+    const ph = this.game.phase;
+    if (ph) {
+      const label = { warm: "Warm-up", hard: `Hard ${ph.index}/${ph.count}`, easy: "Recover", cool: "Cool-down", done: "Done" }[ph.kind];
+      const left = Math.max(0, Math.ceil(s.lengthS - s.timeS));
+      $("hudStage").textContent = `${label} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    } else $("hudStage").textContent = s.stage;
+    $("hudCoinStat").classList.toggle("double", this.game.doubleT > 0);
     if (s.lives !== this.shownLives || !$("hudLives").children.length) {
       const changed = s.lives < this.shownLives ? s.lives : s.lives > this.shownLives ? s.lives - 1 : -1;
       const cls = s.lives < this.shownLives ? "lost" : "gain";
